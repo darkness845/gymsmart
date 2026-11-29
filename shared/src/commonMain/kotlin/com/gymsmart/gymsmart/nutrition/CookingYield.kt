@@ -883,6 +883,16 @@ internal fun phraseMatches(normalized: String, phrase: String): Boolean {
  */
 fun isExcludedFromCooking(productName: String?): Boolean {
     val name = productName?.takeIf { it.isNotBlank() } ?: return false
+    // Un producto de una cadena de restauracion ya viene terminado: no tiene base cruda y ningun
+    // factor tiene sentido sobre el. Se comprueba aqui, y no en la pantalla, porque este es el unico
+    // punto por el que pasan todos los caminos que deciden sobre la conversion.
+    //
+    // No es una precaucion teorica: la conversion se reconoce **por el nombre**, asi que un "Pollo
+    // McCrispy" entraria por la regla del pollo. El techo de 200 kcal/100 g de las aves
+    // (MAX_RAW_KCAL_POULTRY) tapa ese caso por casualidad, pero no tapa los que quedan por debajo:
+    // una ensalada o un wrap de pollo a 130 kcal/100 g pasaria el filtro y se convertiria dividiendo
+    // por 0,73, apuntando 178 kcal/100 g en vez de 130. Un +37 % silencioso.
+    if (isRestaurantItem(name)) return true
     val normalized = normalizeFoodName(name)
     return GLOBAL_EXCLUDES.any { phraseMatches(normalized, it) }
 }
