@@ -61,6 +61,7 @@ import com.gymsmart.gymsmart.nutrition.looksAlreadyCooked
 import com.gymsmart.gymsmart.nutrition.Macro
 import com.gymsmart.gymsmart.nutrition.NutritionMath
 import com.gymsmart.gymsmart.nutrition.GENERIC_BRAND
+import com.gymsmart.gymsmart.nutrition.matchingRestaurantFoods
 import com.gymsmart.gymsmart.nutrition.matchingGenerics
 import com.gymsmart.gymsmart.nutrition.rankFoodResults
 import com.gymsmart.gymsmart.nutrition.WeighBasis
@@ -1057,10 +1058,75 @@ private fun FoodSearchSheet(
                             scope.launch {
                                 isLoading = true; errorMsg = null; brandsDownMsg = null
                                 results = emptyList(); hasSearched = false
+
+                                // Los genéricos y los productos de cadena viajan DENTRO de la app:
+                                // no necesitan red. Se ordenan antes de salir a buscar y se dejan
+                                // puestos, de modo que un fallo de conexión degrade a "solo lo
+                                // local" en vez de a una lista vacía.
+                                //
+                                // Antes esto estaba dentro del `try` y después del `GET`, así que
+                                // los 563 productos de cadena estaban en el móvil y eran
+                                // inalcanzables sin cobertura — justo donde más falta hacen, que es
+                                // dentro del restaurante.
+                                val ordenar: (List<Product>) -> List<Product> = { marcas ->
+                                    rankFoodResults(
+                                        query = query,
+                                        generics = matchingGenerics(query),
+                                        branded = marcas.map { it.product_name to it },
+                                        toGeneric = { g ->
+                                            // La primera medida casera del alimento viaja en los
+                                            // mismos campos que usa un producto de marca para su
+                                            // ración, así que el botón "1 unidad grande · 50 g"
+                                            // sale igual para los dos sin duplicar nada.
+                                            val racion = g.portions.firstOrNull()
+                                            Product(
+                                                product_name = g.name,
+                                                brands = GENERIC_BRAND,
+                                                nutriments = Nutriments(
+                                                    energy_kcal_100g = g.kcalPer100,
+                                                    proteins_100g = g.proteinsPer100,
+                                                    carbohydrates_100g = g.carbsPer100,
+                                                    fat_100g = g.fatPer100
+                                                ),
+                                                servingSize = racion?.label,
+                                                servingQuantity = racion?.grams?.toDouble()
+                                            )
+                                        },
+                                        // Los productos de cadenas de restauración son la tercera
+                                        // capa: lo que no está envasado y por tanto no tiene código
+                                        // de barras, así que Open Food Facts no puede tenerlo (ver
+                                        // RestaurantFoods.kt).
+                                        restaurants = matchingRestaurantFoods(query),
+                                        toRestaurant = { r ->
+                                            Product(
+                                                product_name = r.name,
+                                                brands = r.brand,
+                                                // Derivadas de la unidad, nunca al revés: así no
+                                                // puede haber dos números para lo mismo.
+                                                nutriments = Nutriments(
+                                                    energy_kcal_100g = r.kcalPer100,
+                                                    proteins_100g = r.proteinsPer100,
+                                                    carbohydrates_100g = r.carbsPer100,
+                                                    fat_100g = r.fatPer100
+                                                ),
+                                                // La ración por defecto es una unidad, que es como
+                                                // se come y como lo publica la cadena.
+                                                servingSize = r.portion.label,
+                                                servingQuantity = r.portion.grams.toDouble()
+                                            )
+                                        }
+                                    )
+                                }
+                                results = ordenar(emptyList())
+
                                 try {
                                     val response = httpClient.get("${AppConfig.BASE_URL}/food/search") { parameter("q", query) }
                                     if (!response.status.isSuccess()) {
-                                        errorMsg = "No se pudo buscar. Inténtalo de nuevo."
+                                        // Ya hay resultados locales puestos, así que el aviso no
+                                        // puede decir "no se pudo buscar": sí se ha buscado, en lo
+                                        // que viaja dentro de la app. Lo que falta son las marcas.
+                                        brandsDownMsg = "No se ha podido consultar la base de marcas. " +
+                                            "Se muestran solo alimentos genéricos y de cadenas."
                                     } else {
                                         val decoded = Json { ignoreUnknownKeys = true }
                                             .decodeFromString<FoodSearchResponse>(response.bodyAsText())
@@ -1077,33 +1143,13 @@ private fun FoodSearchSheet(
                                         // Los genéricos de la USDA se mezclan con los productos de marca y
                                         // todo se ordena por lo que se parece a lo buscado: Open Food Facts
                                         // devolvía "tortitas de arroz" antes que el arroz (tarea H).
-                                        results = rankFoodResults(
-                                            query = query,
-                                            generics = matchingGenerics(query),
-                                            branded = branded.map { it.product_name to it },
-                                            toGeneric = { g ->
-                                                // La primera medida casera del alimento viaja en los
-                                                // mismos campos que usa un producto de marca para su
-                                                // ración, así que el botón "1 unidad grande · 50 g"
-                                                // sale igual para los dos sin duplicar nada.
-                                                val racion = g.portions.firstOrNull()
-                                                Product(
-                                                    product_name = g.name,
-                                                    brands = GENERIC_BRAND,
-                                                    nutriments = Nutriments(
-                                                        energy_kcal_100g = g.kcalPer100,
-                                                        proteins_100g = g.proteinsPer100,
-                                                        carbohydrates_100g = g.carbsPer100,
-                                                        fat_100g = g.fatPer100
-                                                    ),
-                                                    servingSize = racion?.label,
-                                                    servingQuantity = racion?.grams?.toDouble()
-                                                )
-                                            }
-                                        )
+                                        results = ordenar(branded)
                                     }
                                 } catch (e: Exception) {
-                                    errorMsg = "No se pudo buscar. Comprueba tu conexión."
+                                    // Sin conexión no se queda sin nada: los genéricos y las cadenas
+                                    // ya están ordenados y puestos desde antes del `try`.
+                                    brandsDownMsg = "Sin conexión: se muestran solo los alimentos " +
+                                        "que lleva la app, sin los productos de marca."
                                 } finally {
                                     isLoading = false
                                     hasSearched = true

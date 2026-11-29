@@ -68,20 +68,46 @@ fun searchRelevance(name: String?, query: String): Int {
  * encima de "Arroz largo Hacendado" al buscar "arroz", pero buscar "hacendado" sigue devolviendo lo
  * que toca. Es el comportamiento de Fitia, que presenta "Genérico" como una marca más y lo prioriza.
  *
+ * Los productos de cadenas de restauración ([RESTAURANT_FOODS]) entran en la misma lista, sin empujón
+ * — el razonamiento está en [RESTAURANT_BOOST].
+ *
+ * Hay **dos sobrecargas** en vez de un parámetro con valor por defecto, y es a propósito: antes
+ * `toRestaurant` tenía por defecto una lambda que lanzaba `error(...)`, de modo que pasar
+ * `restaurants` y olvidar `toRestaurant` **compilaba** y reventaba en ejecución. Y reventaba dentro
+ * del `try/catch` de la pantalla de búsqueda, así que el usuario veía *"Comprueba tu conexión"* por
+ * un error de programación. Con dos sobrecargas, o se pasan los dos o ninguno.
+ *
  * @param branded pares (nombre, dato) de los productos de marca, en el orden en que llegaron.
- * @return los índices/datos ya ordenados, genéricos y marcas entremezclados por relevancia.
+ * @param restaurants productos de cadena que encajan, normalmente [matchingRestaurantFoods].
+ * @param toRestaurant cómo convertir un producto de cadena al tipo de la lista.
+ * @return los índices/datos ya ordenados, genéricos, cadenas y marcas entremezclados por relevancia.
  */
 fun <T> rankFoodResults(
     query: String,
     generics: List<GenericFood>,
     branded: List<Pair<String?, T>>,
     toGeneric: (GenericFood) -> T
+): List<T> = rankFoodResults(query, generics, branded, toGeneric, emptyList()) {
+    error("inalcanzable: esta sobrecarga no mezcla productos de cadena")
+}
+
+fun <T> rankFoodResults(
+    query: String,
+    generics: List<GenericFood>,
+    branded: List<Pair<String?, T>>,
+    toGeneric: (GenericFood) -> T,
+    restaurants: List<RestaurantFood>,
+    toRestaurant: (RestaurantFood) -> T
 ): List<T> {
-    val scored = ArrayList<Triple<Int, Int, T>>(generics.size + branded.size)
+    val scored = ArrayList<Triple<Int, Int, T>>(generics.size + branded.size + restaurants.size)
 
     for (g in generics) {
         val s = g.relevanceFor(query)
         if (s > 0) scored.add(Triple(s + GENERIC_BOOST, g.name.length, toGeneric(g)))
+    }
+    for (r in restaurants) {
+        val (s, desempate) = r.searchRankFor(query)
+        if (s > 0) scored.add(Triple(s + RESTAURANT_BOOST, desempate, toRestaurant(r)))
     }
     for ((name, item) in branded) {
         val s = searchRelevance(name, query)
