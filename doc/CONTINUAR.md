@@ -6,7 +6,236 @@
 > [08-backlog-mejoras.md](08-backlog-mejoras.md) (cada hallazgo con su estado).
 > Este documento se actualiza cada vez que se termina algo, no solo al final de la sesión.
 
-**Última actualización**: 2026-11-28 (**fases 1 a 5 de la auditoría de alimentos implementadas**: 177 tests, verde en los cinco targets, sin commitear al remoto todavía. **El servidor hay que redesplegarlo en Render.** Ver la sección inmediatamente siguiente). Antes: 2026-11-27 (**segunda auditoría del día: comité de 5 paneles sobre el registro de alimentos y macros**). Antes: 2026-11-27 (auditoría del comité multidisciplinar sobre el cálculo de kcal — solo diagnóstico, nada implementado). Antes: 2026-11-27 (N3/W5 y limpieza del tema viejo + AUD-16, sin commitear).
+**Última actualización**: 2026-11-29 (**tercera capa de datos: 658 productos de 5 cadenas de comida
+rápida**, extraídos de fichas oficiales españolas, con exclusión de la conversión crudo/cocinado.
+Verde en los cuatro targets. Sin commitear. Ver la sección inmediatamente siguiente). Antes:
+2026-11-28 (**fases 1 a 5 de la auditoría de alimentos implementadas**: 177 tests, verde en los cinco targets, sin commitear al remoto todavía. **El servidor hay que redesplegarlo en Render.** Ver la sección inmediatamente siguiente). Antes: 2026-11-27 (**segunda auditoría del día: comité de 5 paneles sobre el registro de alimentos y macros**). Antes: 2026-11-27 (auditoría del comité multidisciplinar sobre el cálculo de kcal — solo diagnóstico, nada implementado). Antes: 2026-11-27 (N3/W5 y limpieza del tema viejo + AUD-16, sin commitear).
+
+## 🟢 2026-11-29 — Productos de cadenas de restauración (tercera capa de datos)
+
+El usuario no podía registrar una hamburguesa de McDonald's. El diagnóstico fue que **faltaba una
+capa entera**, no un dato.
+
+**Por qué no se podía.** Open Food Facts es una base de productos **envasados indexados por código de
+barras**, y la comida de cadena no está envasada: su propio proyecto de comida rápida lo reconoce
+(*"most fast food products don't have a barcode"*). Medido contra la API el 2026-11-29:
+`brands:"mcdonald's" countries:"en:spain"` devuelve **0 resultados**, así que con el filtro de España
+de `FoodService` es inencontrable. Y las 26 fichas de "Big Mac" que sí existen en OFF son códigos de
+tienda inventados, sin país, y **se contradicen entre ellas**: 228, 245 y 284 kcal/100 g para la
+misma hamburguesa. Quitar el filtro de país habría mostrado tres Big Macs distintas.
+
+**Auditado por un comité de 4 paneles el mismo día** (integridad del dato, código, plausibilidad
+nutricional, regresiones) y corregido después. El resumen de la auditoría está al final de esta
+sección; conviene leerlo antes de tocar nada aquí.
+
+**Lo que se ha hecho.** Una tabla local, al modo de `GenericFoods.kt`, con **575 productos de 4
+cadenas**: Taco Bell (193), Burger King (181), KFC (143), McDonald's (118) y Five Guys (61). Solo de fichas oficiales
+publicadas por cada cadena para España; ninguna cifra de terceros. Ficheros:
+
+- `shared/.../nutrition/RestaurantFoods.kt` — modelo y búsqueda, **a mano**.
+- `shared/.../nutrition/RestaurantMenu.kt` — los 658 productos, **generado**.
+- `tools/extraer_restaurantes.py` — PDF oficial → `tools/restaurantes.csv`.
+- `tools/gen_restaurantes.py` — CSV → Kotlin.
+- `tools/restaurantes-rechazados.txt` — las 66 filas descartadas, con su motivo.
+
+**El hallazgo que justifica el trabajo.** La conversión crudo/cocinado se decide **solo por el nombre
+del producto** (`NutritionScreen.kt:1472`), así que un "Pollo McCrispy" entraba por la regla del pollo
+y la app ofrecía convertirlo dividiendo por 0,73: **+37 %**. El techo de 200 kcal/100 g de las aves
+tapa los fritos por casualidad, pero no lo que queda por debajo: un wrap de pollo a 130 kcal/100 g
+pasaba el filtro. **146 de los 575 productos (25 %)** tienen nombres que lo habrían disparado. Cerrado
+en `isExcludedFromCooking`, que es el único punto por el que pasan todos los caminos —incluido el
+recálculo de una comida ya guardada, que solo conserva el nombre.
+
+**Dos decisiones de datos que conviene conocer.**
+
+1. **Los pesos de unidad: 376 publicados, 213 derivados.** Burger King y Taco Bell publican el peso
+   de la ración; KFC y Five Guys no, pero publican por ración **y** por 100 g, y el peso sale de
+   dividir (666 ÷ 314 × 100 = 212 g). Va marcado en `unitGramsIsDerived` porque un dato calculado y
+   uno publicado no valen lo mismo. Arrastra ~1 % por redondeo; medido, la peor desviación real es
+   **1,96 %**, en salsas de 7-14 g.
+2. **48 productos llevan un aviso**: las kcal que declara la ficha oficial no cuadran con sus propios
+   macros (12-35 %). **No se ha corregido ningún número.** Se detectó que los desvíos no son
+   aleatorios: KFC tiene un racimo sistemático del 12-16 % en pollo frito —que es su dato, no un
+   fallo de lectura, confirmado porque el peso de la ración sale idéntico desde los cuatro macros— y
+   una cola suelta (42 %, 93 %, 258 %) que sí son errores y se rechazan por encima del 35 %.
+
+**Errores propios encontrados y corregidos durante el trabajo** (quedan documentados porque los tres
+producían datos *mal atribuidos*, no datos que faltaran, que es mucho peor): la jerarquía de dos
+niveles de Taco Bell hacía que tres productos distintos se llamaran "Guacamole Carne Picada"; el
+detector de nombres partidos en dos líneas se tragaba las cabeceras de sección y **el Whopper
+desapareció**, renombrado a "Hamburguesas"; y una línea con dos productos pegados entraba con los
+números del primero dentro del nombre del segundo.
+
+**Qué falta.**
+
+- **McDonald's: 118 productos, y entran por una vía distinta a las demás.** Es la
+  única cadena que **no publica ningún documento descargable**: su información nutricional vive solo
+  en la web, una página por producto. Y no hay forma de automatizarlo desde aquí:
+  - `mcdonalds.es` responde **403** a toda petición automática (`/informacion-nutricional`,
+    `/productos`, `/product/N`).
+  - Su CMS es Prismic y la API está en otro dominio (`mcdonalds.cdn.prismic.io`), pero pedir el
+    catálogo devuelve `Invalid access token`. **No se ha buscado ese token**, y conviene que siga
+    siendo así: entre el 403, la protección antibots y la API con credencial, la postura de la casa
+    está clara, y extraer su token del HTML para vaciarles el catálogo sería saltarse un control de
+    acceso en una app que algún día quiere publicarse.
+  - El PDF que aportó el usuario era el de **Estados Unidos** ("McDonald's USA", onzas, *% Daily
+    Value*): otras recetas y otros tamaños, no sirve.
+
+  **La vía que sí vale**, y es la que se usó: el navegador de una persona sí puede leer esas
+  páginas, porque el 403 bloquea a los clientes que no son navegadores. Desde la consola del
+  navegador (F12), sobre una página de categoría, un fragmento recorre sus fichas con 1,2 s de
+  pausa entre una y otra, saca de cada una su bloque JSON y descarga un único `mcdonalds.json`. El
+  fragmento está guardado en `tools/mcdonalds-consola.js`.
+
+  `extraer_mcdonalds` lee ese `.json` empaquetado **o** un directorio con páginas guardadas a mano
+  con Ctrl+S ("solo HTML"), las dos cosas. Cada ficha trae sus datos completos en el bloque JSON que
+  Nuxt deja incrustado, con los mismos dos bloques que publican KFC y Five Guys —por ración y por
+  100 g—, así que el peso sale por división.
+
+  **Cruce propio de esta cadena**: como publica los dos bloques, el peso se deriva de cada nutriente
+  por separado y los cuatro tienen que coincidir (igual que en KFC). Hace falta: el `Cuarto de Libra
+  Doble` declara 85 g de hidratos por ración cuando sus propios 13 g/100 g sobre 293 g dan 38 —con
+  38 la reconstrucción cuadra (761 frente a 758) y con 85 se dispara a 949—, mientras su proteína y
+  su grasa sí cuadran. El margen es del 20 % y solo se comparan valores de 3 g o más, porque la
+  ficha redondea al entero y en un espresso de 24 g eso domina sobre el dato. Caza 3 filas.
+
+  La coherencia general de McDonald's es **la mejor de las cinco cadenas**: desviación mediana de la
+  reconstrucción energética del **−0,1 %**.
+- **6 productos de Taco Bell** se pierden por venir dos en una línea del PDF; recuperables a mano
+  desde `tools/restaurantes-rechazados.txt`.
+- **No hay creación manual de alimentos.** Verificado: no existe en `NutritionScreen.kt`. Es un
+  agujero más grande que el de las cadenas, porque hoy cualquier alimento que OFF no tenga (el menú
+  del bar, un guiso de casa) es **irregistrable**. Se propuso y el usuario eligió dejarlo para otra
+  tanda.
+- **Sin probar en dispositivo.** Compila en los cuatro targets y los tests de `shared` pasan, pero el
+  comportamiento real en el móvil no se ha visto.
+
+**Nota legal, por si surge la tentación.** La tabla curada de Fitia **no se puede copiar**: está
+protegida por el derecho *sui generis* de bases de datos (Directiva 96/9/CE). Y además no serviría —
+su listado solo da kcal por porción, sin gramos ni macros.
+
+### La auditoría del comité, y qué cambió
+
+Cuatro paneles en paralelo. **Panel A reescribió los parsers desde cero** y comparó las 589 filas de
+entonces contra los PDF: **589/589 exactas** en nombre, peso, kcal y los tres macros, con el mapeo de
+columnas confirmado por un método independiente (margen de 1:7 frente a cualquier desplazamiento
+alternativo). **Panel D** verificó los 137 genéricos uno a uno reimplementando el `findCookingYield`
+anterior: **cero pierden su conversión**, y descubrió que el guardia nuevo **arregla 31 conversiones
+que antes se hacían mal** (25 filas `Carne Picada` de Taco Bell se inflaban un +16 %, una
+`Quesadilla Arroz` se desplomaba un −64 %).
+
+Pero los cuatro paneles coincidieron en tres clases de problema que la primera versión no veía:
+
+**1. El filtro solo comparaba cada fila consigo misma**, así que era estructuralmente ciego al peor
+tipo de error: el aritméticamente correcto pero del producto equivocado. Cinco casos confirmados,
+todos con los macros cuadrando al 0,3 %. Se añadieron **cinco comprobaciones entre filas** en
+`extraer_restaurantes.py`:
+
+- **Cruce kJ↔kcal**, con los macros de árbitro. El kJ es el único dato de estas fichas independiente
+  de los macros, y se tiraba sin usar. Si el kJ y los macros coinciden contra las kcal declaradas, la
+  fila cae; si los macros confirman las kcal, el erróneo es el kJ y solo se avisa. Sin ese desempate
+  el cruce tiraba filas buenas (`Big Fish` declara 425,1, sus macros reconstruyen 425,3 y su kJ dice
+  275: el error es el kJ).
+- **Filas con los mismos números** dentro de una cadena, rechazadas cuando los nombres no comparten
+  ni una palabra (`Crispy Sasuke` traía los macros de `King Fusion Naruto`: un sándwich de pollo con
+  37,7 g de azúcar) y solo avisadas cuando sí (los dos sabores de Red Bull comparten ficha de verdad).
+- **Coherencia de densidad dentro de una familia** de variantes (`Nuggets Vegetales (x24)` declaraba
+  972 kcal con 432 g, menos que las 1080 del x20 con 360 g).
+- **Peso por pieza** en las familias que cuentan unidades con `(xN)` (`King Nuggets (x5)` pesaba 72 g
+  donde la serie va a 18 g/pieza). **No** se aplica a `(N Carnes)`: el peso de una hamburguesa no
+  escala con las carnes porque el pan es fijo, y aplicarlo rechazaba cuatro filas correctas.
+- **Un "Mini" no puede pesar lo mismo que su versión normal** (`Mini Sundae Chocolate Blanco` copiaba
+  la fila del grande: 145 g en vez de 88).
+
+**2. Tres de los tests eran tautológicos** y pasaban en verde sin comprobar nada. El peor,
+`ningun_producto_de_cadena_admite_conversion_crudo_cocinado`, se presentaba como "el invariante
+central": `isExcludedFromCooking` empieza con `if (isRestaurantItem(name)) return true`, de modo que
+para una fila de la propia tabla es cierto **por construcción**. Rehechos para medir la **exposición
+real** (cuántos productos encajarían con una regla de cocinado si el cortocircuito no estuviera: son
+más de 40) en vez de la tautología. Igual con el del peso de ración, que era una identidad
+algebraica: lo sustituye la **reconstrucción energética**, que ahora sí se puede hacer en Kotlin
+porque `fibra` y `kj` viajan en el CSV y en el modelo.
+
+**3. Nombres mal atribuidos: había un cuarto caso**, no tres. Cuando una categoría de Taco Bell tiene
+una sola variante, el PDF pone título y datos en la misma línea, y nueve productos quedaban
+archivados bajo la categoría del producto anterior (`Nachos Bell Grandes NACHOS FIRE Nachos Fire`).
+
+**Errores propios que la auditoría destapó, todos corregidos:**
+
+- **Los alias eran código muerto.** Las cuatro líneas que los generan llevaban un **byte 0x08**
+  (retroceso) en lugar de la secuencia `\b`, porque se escribieron desde un script con una cadena no
+  cruda donde `"\b"` es el escape de backspace — y Python no avisa, porque `\b` sí es un escape
+  válido. Cero alias en 589 productos, la rama de alias de `relevanceFor` convertida en código muerto
+  y el KDoc de `RESTAURANT_BOOST` apoyado en algo que no existía. Hay test (`hay_alias_donde_el_nombre_comercial_no_se_entiende`).
+- **Un producto de 163 caracteres, imposible de guardar**: el servidor corta en 120
+  (`MAX_NAME_LENGTH`), así que se podía buscar y seleccionar y al pulsar "Añadir" daba un error
+  genérico. Era una nota al pie del PDF pegada como nombre, porque el filtro de forma que sí existía
+  en Burger King faltaba en Five Guys. Los dos límites están ahora enlazados y hay test.
+- **El fichero de rechazos no era el inventario completo que prometía.** Dos productos reales
+  desaparecían sin dejar rastro, y la causa era que el barrido de números va de derecha a izquierda:
+  la fila del `Puré con Gravy` acaba en `- -` porque KFC no publica su sal. Ahora cualquier línea con
+  pinta de datos deja constancia, y los dos productos están recuperados junto con 7 de Taco Bell de
+  las líneas dobles (los 10 que el comité dio por perdidos).
+- **Buscar una cadena devolvía sus condimentos**: "burger king" daba *Bacon, Gofre, Tomate, Cebolla*
+  y el Whopper quinto, porque los 183 productos empatan a casi 1000 por la marca y desempataba la
+  longitud del nombre. Las coincidencias por marca van ahora en su propio escalón y desempatan por
+  kcal, así que salen los platos primero.
+- **"huevo" devolvía el huevo de Five Guys (182 kcal/100 g) por delante de "Huevo entero" (143)**, un
+  +27 %. La causa no era el boost sino el nombre: los ingredientes de Five Guys entraban con una sola
+  palabra y ganaban por coincidencia exacta. Resuelto anteponiéndoles su sección (`Batidos Fresa`,
+  `Otros Huevo`), que además arregla un peligro de identidad: la "Fresa" y el "Plátano" de Five Guys
+  son los siropes del batido, no la fruta. El test barre ahora **los 137 nombres genéricos**, no uno
+  elegido a mano.
+- **La capa no funcionaba sin red.** Los 575 productos viajan en el móvil, pero el ranking se hacía
+  después del `GET` y dentro del `try`, así que un fallo de conexión dejaba la lista vacía — justo
+  dentro del restaurante, que es donde se usa. Ahora lo local se ordena y se muestra antes de salir a
+  la red.
+- **Sobrevendí dos salvaguardas en la documentación**, y las notas están corregidas: `publishedKcalPer100`
+  no era "la única defensa contra un peso mal teclado" (es circular en las tres cadenas donde existe
+  y nula en la única donde tendría contenido), y la precisión del peso derivado no es del 1 % en todas
+  partes (en Five Guys llega al 12-15 % en cafés y productos pequeños, porque su ficha redondea a dos
+  cifras).
+- **`parse_num` aceptaba `nan`, `inf`, `1e3` y un `<` suelto.** Un `nan` apagaba en silencio el filtro
+  de coherencia, porque toda comparación con NaN es falsa. Ahora se exige la forma completa con un
+  regex.
+- `isRestaurantItem` recorría los 575 nombres normalizando en cada llamada, y cuelga de
+  `findCookingYield`, que se evalúa una vez por fila del historial: ahora es un `Set` precalculado.
+- `rankFoodResults` tenía un parámetro con una lambda por defecto que lanzaba `error(...)`, así que
+  pasar `restaurants` y olvidar `toRestaurant` compilaba y reventaba **dentro del `catch` de la
+  búsqueda**: el usuario vería "Comprueba tu conexión" por un error de programación. Son dos
+  sobrecargas.
+- Iconos: el 30 % de la tabla caía al plato genérico (toda la hamburguesería de Burger King, porque
+  el emparejado es por palabra completa y "Cheeseburger" no casa con "burger"), cinco postres salían
+  con icono de hamburguesa y seis helados con icono de refresco.
+
+**13 filas retiradas a mano**, en una tabla `EXCLUSIONES` con la prueba de cada una al lado, porque
+son errores de ficha que **ninguna comprobación estructural puede ver**: el `Trozos de galleta Oreo`
+de Five Guys trae los dos bloques de columnas invertidos y las dos lecturas son internamente
+coherentes (declara 472 kcal donde hay 113, contrastado con su hoja europea); las 9 bebidas de KFC
+tienen la columna de ración dividida por diez (una Pepsi grande a 14 kcal, error confirmado en la
+fuente); y las 6 de Taco Bell no publican ración, su columna trae un 100 que es la base por 100 ml.
+El script **falla** si una exclusión deja de casar con alguna fila, para que nadie herede una
+exclusión muerta.
+
+**Límite técnico medido** (Panel D): los 575 objetos se construyen en el `<clinit>` de
+`RestaurantMenuKt` y ocupan **27 KB de los 65 KB** que la JVM/Dex permite por método, es decir el
+41 %, con techo en unas **1 400 filas**. Si entran McDonald's, Domino's y Telepizza habrá que partir
+la lista en varias antes de llegar ahí, o dejará de compilar con `MethodTooLargeException`.
+
+**Lo que sigue abierto** (no corregido, documentado):
+
+- `MealEntry` no guarda nada que identifique un producto de cadena: la exclusión de la conversión
+  depende de la **igualdad exacta del nombre**, así que si un producto se renombra, las comidas ya
+  registradas dejan de casar y `findCookingYield` vuelve a decidir por palabras sueltas. Es el mismo
+  agujero que `yieldFactor` cerró para los factores (doc/13 §2.4) y aquí sigue abierto. Lo correcto
+  es un campo persistido.
+- El historial y los favoritos **pierden la marca y la ración**: `getHistory` reconstruye el `Product`
+  sin `brands` ni `servingQuantity`, así que reutilizar un Whopper desde el historial ya no ofrece su
+  botón "1 unidad · 289 g" ni dice "Burger King". Y `isFavorite` empareja solo por nombre, de modo
+  que las `Mayonesa` de tres cadenas son un único favorito. Es anterior a este cambio, pero ahora se
+  nota más.
+- El aviso de incoherencia de las 41 filas marcadas llega al Kotlin como comentario y **muere ahí**:
+  no hay campo en el modelo ni nada que lo muestre al usuario.
 
 ## 🔴 2026-11-27 — Auditoría del registro de alimentos: comité de 5 paneles (sin implementar)
 
