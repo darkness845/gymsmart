@@ -1,0 +1,159 @@
+Filas descartadas por la extraccion. Ninguna se ha corregido: o entran bien o no
+entran. Revisar a mano las que interesen y anadirlas al CSV si procede.
+
+[Burger King] Aceite de Oliva / Olive oil: se esperaban 11 columnas al final de la linea y salieron 4
+[Burger King] Aquarius Zero Mediana: 4 kcal: no es comida que registrar
+[Burger King] Bolsita de Mostaza / Mustard Sachet: se esperaban 11 columnas al final de la linea y salieron 10
+[Burger King] Carne Vegetal: retirada a mano: 38 g con 17,2 g de proteina son 45 g de proteina por 100 g, imposible en cualquier alimento que no sea un aislado. Su equivalente de la misma ficha, Carne Whopper Vegetal, pesa 88 g: el peso de esta fila esta mal
+[Burger King] Carne Whopper® / Whopper® Patty: se esperaban 11 columnas al final de la linea y salieron 10
+[Burger King] Cerveza / Beer: se esperaban 11 columnas al final de la linea y salieron 8
+[Burger King] Coca cola Zero Zero Mediana: 1 kcal: no es comida que registrar
+[Burger King] Coca-Cola Zero® Mediana / Medium: se esperaban 11 columnas al final de la linea y salieron 9
+[Burger King] Coca-Cola® Mediana / Medium: se esperaban 11 columnas al final de la linea y salieron 9
+[Burger King] Crispy Sasuke: numeros identicos a un producto sin relacion ("Crispy Sasuke", "King Fusion Naruto"): uno de los dos los tiene prestados de la ficha y no se puede saber cual
+[Burger King] Dip Barbacoa / Barbecue Dippot: se esperaban 11 columnas al final de la linea y salieron 10
+[Burger King] Ensalada Original: las kcal no cuadran con los macros: declara 40, reconstruyen 106 (164% de desvio)
+[Burger King] Fanta Limón Zero Mediana: las kcal no cuadran con los macros: declara 8, reconstruyen 0 (100% de desvio)
+[Burger King] Fuze Tea Mediano: 4 kcal: no es comida que registrar
+[Burger King] King Fusion Milka Original: las kcal no cuadran con los macros: declara 757, reconstruyen 389 (49% de desvio)
+[Burger King] King Fusion Naruto: numeros identicos a un producto sin relacion ("Crispy Sasuke", "King Fusion Naruto"): uno de los dos los tiene prestados de la ficha y no se puede saber cual
+[Burger King] King Nuggets (x5): 14.4 g por pieza frente a 18.0 g del resto de «king nuggets»: el peso de la racion no cuadra con la cantidad
+[Burger King] Lechuga: 3 kcal: no es comida que registrar
+[Burger King] Mini King Fusion Milka Original: las kcal no cuadran con los macros: declara 437, reconstruyen 252 (42% de desvio)
+[Burger King] Nuggets Vegetales (x24): 225 kcal/100 g frente a 300 del resto de «nuggets vegetales» (25%): la ficha no cuadra con sus propias variantes
+[Burger King] Pepinillo: 1 kcal: no es comida que registrar
+[Burger King] Vinagre / Vinegar: se esperaban 11 columnas al final de la linea y salieron 8
+[Burger King] Whopper Naruto: retirada a mano: 320 g con 75,4 g de azucar y 8,2 g de proteina: son los macros de un helado, no de una hamburguesa, y son exactamente el doble de los del King Fusion Naruto. Los numeros de la colaboracion Naruto estan cruzados en la ficha de origen
+[Five Guys] Americano con leche: 0 kcal: no es comida que registrar
+[Five Guys] Cacahuetes sin cáscara: se esperaban 18 columnas al final de la linea y salieron 9
+[Five Guys] Desayunos Americano solo: las kcal no cuadran con los macros: declara 17, reconstruyen 6 (67% de desvio)
+[Five Guys] Desayunos Espresso doble: las kcal no cuadran con los macros: declara 11, reconstruyen 3 (70% de desvio)
+[Five Guys] English Breakfast Tea: sin kcal/100 g con las que derivar el peso
+[Five Guys] Hamburguesa pequeña con beicon: las kcal no cuadran con los macros: declara 510, reconstruyen 1826 (258% de desvio)
+[Five Guys] Sándwich pequeño de beicon, huevo y queso*: se esperaban 18 columnas al final de la linea y salieron 19
+[Five Guys] Toppings Jalapeños: 1 kcal: no es comida que registrar
+[Five Guys] Toppings Lechuga: 4 kcal: no es comida que registrar
+[Five Guys] Toppings Mostaza: las kcal no cuadran con los macros: declara 5, reconstruyen 0 (100% de desvio)
+[Five Guys] Toppings Pepinillos: 3 kcal: no es comida que registrar
+[Five Guys] Toppings Pimiento verde: 2 kcal: no es comida que registrar
+[Five Guys] Toppings Salsa picante: 2 kcal: no es comida que registrar
+[Five Guys] Trozos de galleta Oreo: retirada a mano: la linea del PDF trae los dos bloques de columnas invertidos respecto a todas las demas del documento: declara 472 kcal por racion y 113 por 100 g, cuando es al reves. 113 kcal/100 g es imposible para galleta seca (la Biscoff de la linea de arriba da 484) y 418 g de trocitos no caben en un batido. Contrastado con la hoja nutricional europea de Five Guys, que da 120 kcal por racion. Las dos lecturas son internamente coherentes, asi que ni Atwater ni el cruce del kJ pueden distinguirlas
+[KFC] 5 Aros de cebolla: retirada a mano: 15 g para cinco aros de cebolla rebozados, es decir 3 g por aro. La columna de racion de esta fila es la decima parte de la real, el mismo defecto que las bebidas de esta ficha
+[KFC] 7 up free mediano: 0.24 kcal: no es comida que registrar
+[KFC] 7up free grande: 0.3 kcal: no es comida que registrar
+[KFC] 7up free pequeño: 0.12 kcal: no es comida que registrar
+[KFC] Agua: no se puede derivar el peso de la racion
+[KFC] Aquarade grande: 0.4 kcal: no es comida que registrar
+[KFC] Aquarade mediano: 0.4 kcal: no es comida que registrar
+[KFC] Aquarade pequeño: 0.25 kcal: no es comida que registrar
+[KFC] Bifrutas: las kcal no cuadran con los macros: declara 20, reconstruyen 340 (1601% de desvio)
+[KFC] Kas Limón Zero grande: 1 kcal: no es comida que registrar
+[KFC] Kas Limón Zero mediano: 0.8 kcal: no es comida que registrar
+[KFC] Kas Limón Zero pequeño: 0.5 kcal: no es comida que registrar
+[KFC] Kas Naranja Zero grande: no se puede derivar el peso de la racion
+[KFC] Kas Naranja Zero mediano: 0.4 kcal: no es comida que registrar
+[KFC] Kas Naranja Zero pequeño: 0.25 kcal: no es comida que registrar
+[KFC] Kas naranja grande: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Kas naranja mediana: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Kas naranja pequeña: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Lipton grande: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Lipton mediano: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Lipton pequeño: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Mini Sundae Chocolate Blanco: un «mini» que pesa 145 g, lo mismo o mas que «Sundae Chocolate Blanco» (145 g): la ficha esta duplicada
+[KFC] Patatas fritas 11x11 medianas: 288 kcal/100 g frente a 219 del resto de «patatas fritas 11x11» (32%): la ficha no cuadra con sus propias variantes
+[KFC] Pepsi Light grande: no se puede derivar el peso de la racion
+[KFC] Pepsi Light mediana: no se puede derivar el peso de la racion
+[KFC] Pepsi Light pequeña: no se puede derivar el peso de la racion
+[KFC] Pepsi Max Zero cafeína Mediana: no se puede derivar el peso de la racion
+[KFC] Pepsi Max Zero cafeína grande: no se puede derivar el peso de la racion
+[KFC] Pepsi Max zero cafeína pequeña: no se puede derivar el peso de la racion
+[KFC] Pepsi regular Grande: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Pepsi regular mediana: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Pepsi regular pequeña: retirada a mano: la columna de racion de esta fila es la decima parte del vaso real (sale a 20-50 g), asi que las kcal quedan divididas por diez. Error de la ficha de KFC, confirmado contra terceros que la copian
+[KFC] Salsa Aceite-Vinagre: el peso derivado no coincide entre nutrientes (5 g, 6 g, 5 g, 5 g): columnas mal leidas
+[KFC] Salsa mostaza: peso de unidad imposible: 4 g
+[KFC] Salsa queso: las kcal no cuadran con los macros: declara 128.5, reconstruyen 188 (46% de desvio)
+[KFC] Tarrina Salsa Queso XXL: el peso derivado no coincide entre nutrientes (200 g, 200 g, 71 g, 200 g): columnas mal leidas
+[KFC] Tarta cumpleaños: se esperaban 14 columnas al final de la linea y salieron 7
+[McDonald's] Agua Mineral Nestlé Aquarel: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Agua Mineral Nestlé Aquarel: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Aquarius® Zero: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Bolsa de Manzana: duplicado, se queda el primero
+[McDonald's] Bolsa de Manzana: duplicado, se queda el primero
+[McDonald's] Café Americano: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Café Espresso Cortado: las kcal no cuadran con los macros: declara 78, reconstruyen 26 (66% de desvio)
+[McDonald's] Café Espresso: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Café bombón: las kcal no cuadran con los macros: declara 152, reconstruyen 96 (37% de desvio)
+[McDonald's] Canela Latte: los valores por racion y por 100 g no son el mismo producto: con 76 g de racion, proteinas dice 105 g, hidratos dice 105 g, grasas dice 105 g
+[McDonald's] Capuccino: los valores por racion y por 100 g no son el mismo producto: con 149 g de racion, proteinas dice 100 g
+[McDonald's] Cerveza Mahou: las kcal no cuadran con los macros: declara 148, reconstruyen 53 (64% de desvio)
+[McDonald's] Cerveza Sin Gluten: las kcal no cuadran con los macros: declara 162, reconstruyen 6 (96% de desvio)
+[McDonald's] Cheeseburger: duplicado, se queda el primero
+[McDonald's] Cheeseburger: duplicado, se queda el primero
+[McDonald's] Chicken & Cheese: duplicado, se queda el primero
+[McDonald's] Chicken Burger BBQ: duplicado, se queda el primero
+[McDonald's] Chicken Burger Kids: duplicado, se queda el primero
+[McDonald's] Chicken McBites®: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Chicken McBites®: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Chicken McBites®: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Coca-Cola® Zero Zero: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Coca-Cola® Zero: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Coca-Cola®: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Cono de helado: duplicado, se queda el primero
+[McDonald's] Cono de helado: duplicado, se queda el primero
+[McDonald's] Cuarto de Libra Doble: los valores por racion y por 100 g no son el mismo producto: con 293 g de racion, hidratos dice 654 g
+[McDonald's] Danonino Street Fresa: duplicado, se queda el primero
+[McDonald's] Danonino Street Fresa: duplicado, se queda el primero
+[McDonald's] Ensalada de la huerta: duplicado, se queda el primero
+[McDonald's] Ensalada de la huerta: duplicado, se queda el primero
+[McDonald's] Estrellitas de Queso: duplicado, se queda el primero
+[McDonald's] Fanta® Naranja Zero: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Fuze Tea: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Hamburguesa: duplicado, se queda el primero
+[McDonald's] Hamburguesa: duplicado, se queda el primero
+[McDonald's] Happy Cherritos: duplicado, se queda el primero
+[McDonald's] McDalena Chocolate: duplicado, se queda el primero
+[McDonald's] McExtreme Bacon Burrata Doble: duplicado, se queda el primero
+[McDonald's] McExtreme Bacon Burrata: duplicado, se queda el primero
+[McDonald's] McExtreme Bacon: duplicado, se queda el primero
+[McDonald's] McExtreme Bacon: duplicado, se queda el primero
+[McDonald's] McExtreme Bacon: duplicado, se queda el primero
+[McDonald's] McExtreme Bacon: duplicado, se queda el primero
+[McDonald's] McExtreme Pulled Pork: duplicado, se queda el primero
+[McDonald's] McFish: duplicado, se queda el primero
+[McDonald's] McFlurry Filipinos Blanco: duplicado, se queda el primero
+[McDonald's] McFlurry Nocilla Pistacho: duplicado, se queda el primero
+[McDonald's] McNuggets® de pollo: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] McNuggets® de pollo: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Mini McFlurry Filipinos Blanco: duplicado, se queda el primero
+[McDonald's] Mini McFlurry KitKat: duplicado, se queda el primero
+[McDonald's] Mini McFlurry Nocilla Pistacho: duplicado, se queda el primero
+[McDonald's] Patatas Deluxe: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Patatas Deluxe: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Patatas Fritas: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Patatas Fritas: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Salted Caramel Latte: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Sharebox McNuggets y Estrellitas: duplicado, se queda el primero
+[McDonald's] Sprite® Zero: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Superestrella: duplicado, se queda el primero
+[McDonald's] Top Fries Bacon & Cheese Deluxe: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Top Fries Bacon & Cheese: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Tropicana Pure Premium Manzana: duplicado, se queda el primero
+[McDonald's] Tropicana Pure Premium Naranja: duplicado, se queda el primero
+[McDonald's] Té English: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Té manzanilla: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[McDonald's] Té verde: la ficha no publica la energia por racion y por 100 g a la vez, asi que no hay forma de derivar el peso
+[Taco Bell] Aquarius CERVEZA Con Alcohol: las kcal no cuadran con los macros: declara 49, reconstruyen 17 (65% de desvio)
+[Taco Bell] Aquarius: retirada a mano: la ficha no publica racion para las bebidas: su columna PORCION trae 100, que es la base por 100 ml. Entraria como '1 unidad' valiendo un decilitro
+[Taco Bell] Bebidas Coca Cola Normal: retirada a mano: la ficha no publica racion para las bebidas: su columna PORCION trae 100, que es la base por 100 ml. Entraria como '1 unidad' valiendo un decilitro
+[Taco Bell] Bebidas Coca Cola Zero Zero: 0.2 kcal: no es comida que registrar
+[Taco Bell] Bebidas Coca Cola Zero: 0.2 kcal: no es comida que registrar
+[Taco Bell] Burrito Bc Veggie: las kcal no cuadran con los macros: declara 624.4, reconstruyen 1203 (93% de desvio)
+[Taco Bell] Extras Jalapeños: 4.83 kcal: no es comida que registrar
+[Taco Bell] Nestea: retirada a mano: la ficha no publica racion para las bebidas: su columna PORCION trae 100, que es la base por 100 ml. Entraria como '1 unidad' valiendo un decilitro
+[Taco Bell] Red Bull Albaricoque: retirada a mano: la ficha no publica racion para las bebidas: su columna PORCION trae 100, que es la base por 100 ml. Entraria como '1 unidad' valiendo un decilitro
+[Taco Bell] Red Bull Normal: retirada a mano: la ficha no publica racion para las bebidas: su columna PORCION trae 100, que es la base por 100 ml. Entraria como '1 unidad' valiendo un decilitro
+[Taco Bell] Red Bull Sandía: retirada a mano: la ficha no publica racion para las bebidas: su columna PORCION trae 100, que es la base por 100 ml. Entraria como '1 unidad' valiendo un decilitro
+[Taco Bell] Red Bull Sin Azúcar: las kcal no cuadran con los macros: declara 13, reconstruyen 0 (100% de desvio)
+[Taco Bell] Soft Taco Supreme Pollo Picante: las kcal no cuadran con los macros: declara 190.71, reconstruyen 311 (63% de desvio)
+[Taco Bell] Wrap Slider Pollo Picante: las kcal declaradas (409.2) las desmienten los otros dos datos de la ficha a la vez: 1378.6 kJ son 329 kcal y los macros reconstruyen 328
