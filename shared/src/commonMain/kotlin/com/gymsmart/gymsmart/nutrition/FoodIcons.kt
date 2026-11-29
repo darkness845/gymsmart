@@ -78,8 +78,30 @@ private val ICON_RULES: List<IconRule> = listOf(
         stems = listOf("whey", "protein", "proteic", "casein", "isolat", "creatin")),
 
     // ── Carne ─────────────────────────────────────────────────────────────────
+    // Los helados de cadena van ANTES que la regla de refrescos: "Sundae Fini cola" y "Kentucky
+    // Shake Fini cola" llevan la palabra "cola" del sabor, y sin esto salían con vaso de refresco.
+    // "sandy" es como Burger King llama a su sándwich de helado: sin él, sus cuatro sabores llevan
+    // la palabra "Burger" de la marca dentro del nombre y salían con icono de hamburguesa.
+    IconRule(
+        "🍨",
+        keywords = listOf("sundae", "shake", "batido", "milkshake", "mcflurry", "sandy")
+    ),                                                                                // 🍨
+
     // Preparados antes que la pieza: una hamburguesa no es un filete.
-    IconRule("🍔", keywords = listOf("hamburguesa", "burger")),                       // 🍔
+    //
+    // Los nombres comerciales de las cadenas entran aquí porque de otro modo el 30 % de la tabla de
+    // restaurantes (toda la hamburguesería de Burger King: Whopper, Cheeseburger, Hamburger,
+    // Stacker, Big King) caía al plato genérico: el emparejado es por palabra completa, así que
+    // "Cheeseburger" no casa con "burger" ni "Hamburger" con "hamburguesa".
+    IconRule(
+        "🍔",
+        keywords = listOf(
+            "hamburguesa", "burger", "hamburger", "cheeseburger", "whopper",
+            "stacker", "big king", "mcextreme", "bigmac", "big mac"
+        )
+    ),                                                                                // 🍔
+    // "crispy" NO entra aquí: la "Cebolla Crispy" de Burger King acabaría con icono de pollo.
+    IconRule("🍗", keywords = listOf("nuggets", "nugget", "krispper", "chicken")),    // 🍗
     IconRule("🌭", keywords = listOf("salchicha", "salchichas", "frankfurt", "perrito")), // 🌭
     IconRule("🥓", keywords = listOf("bacon", "beicon", "panceta")),                  // 🥓
     IconRule("🍗", keywords = listOf(// 🍗
