@@ -108,7 +108,15 @@ data class Product(
 data class FoodSearchResponse(
     val products: List<Product> = emptyList(),
     val count: Int = 0,
-    val upstreamFailed: Boolean = false
+    val upstreamFailed: Boolean = false,
+    /**
+     * true si el índice tenía más candidatos de los que esta página ha podido completar.
+     *
+     * Existe para que la app sepa si ofrecer "ver más" o no. La alternativa —pedir siempre la
+     * siguiente página para averiguarlo— gastaría peticiones contra el límite de la API de producto
+     * para no mostrar nada.
+     */
+    val hasMore: Boolean = false
 )
 
 // Respuesta de búsqueda por código de barras (API v2 de producto)
@@ -195,6 +203,52 @@ internal fun Nutriments.energiaAnexoXIV(): Double {
  * descartaría productos correctos. Con este, de 102 productos válidos medidos no se cae ninguno
  * (la mayor desviación legítima observada fue del 9 %) y sí se caen los dos casos graves de arriba.
  */
+/**
+ * Cuántos productos se completan por petición.
+ *
+ * La API de producto de Open Food Facts permite 15 peticiones por minuto **contra la única IP de
+ * Render**, compartida por todos los usuarios, así que este número es el presupuesto de una
+ * búsqueda, no una preferencia.
+ */
+internal const val MAX_HIDRATACIONES = 12
+
+/**
+ * Hasta dónde puede pedir el botón "ver más".
+ *
+ * El índice devuelve hasta 50 candidatos, así que más allá de la
+ * cuarta página no queda nada que hidratar. El tope está además para que una petición repetida no
+ * pueda encadenar llamadas indefinidas contra el límite de la API.
+ */
+internal const val MAX_PAGINA = 3
+
+/** Qué trozo de los candidatos le toca hidratar a una página, y si queda algo detrás. */
+internal data class RepartoDePagina(val desde: Int, val hasta: Int, val quedanMas: Boolean)
+
+/**
+ * Reparte los candidatos pendientes de hidratar entre páginas de [porPagina].
+ *
+ * Está fuera de [FoodService] para poder probarlo sin una red ni un Open Food Facts delante: es
+ * aritmética pura y es justo donde se cuelan los errores de uno en uno. El caso que importa es
+ * [quedanMas], porque de él depende que la app ofrezca el botón "ver más": decir que sí cuando no
+ * queda nada deja al usuario pulsando un botón que no añade ninguna fila, y decir que no cuando sí
+ * queda esconde productos que existen.
+ *
+ * @param pendientes cuántos candidatos del índice necesitan que se les pidan los nutrientes.
+ * @param pagina empezando en 0. Se acota a [maxPagina] porque más allá no hay candidatos: el índice
+ *   devuelve como mucho [FoodService.CANDIDATOS_DEL_INDICE].
+ */
+internal fun repartoDePagina(
+    pendientes: Int,
+    pagina: Int,
+    porPagina: Int = MAX_HIDRATACIONES,
+    maxPagina: Int = MAX_PAGINA
+): RepartoDePagina {
+    val p = pagina.coerceIn(0, maxPagina)
+    val desde = (p * porPagina).coerceAtMost(pendientes)
+    val hasta = (desde + porPagina).coerceAtMost(pendientes)
+    return RepartoDePagina(desde, hasta, quedanMas = hasta < pendientes && p < maxPagina)
+}
+
 internal fun sanearProducto(p: Product, errores: List<String>? = null): Product? {
     val n = p.nutriments ?: return null
     val kcal = n.energy_kcal_100g ?: return null
@@ -262,14 +316,19 @@ class FoodService {
      *
      * `search.pl` se mantiene como respaldo por si el índice nuevo falla y el viejo revive.
      */
-    suspend fun searchFood(query: String): FoodSearchResponse {
+    suspend fun searchFood(query: String, page: Int = 0): FoodSearchResponse {
         val key = query.trim().lowercase().take(120)
         if (key.isEmpty()) return FoodSearchResponse()
-        searchCache.get(key)?.let { return it }
+        val pagina = page.coerceIn(0, MAX_PAGINA)
+        // La página forma parte de la clave de caché: sin eso, pedir la segunda tanda devolvería la
+        // primera cacheada y el botón "ver más" no haría nada.
+        val claveCache = "$key#$pagina"
+        searchCache.get(claveCache)?.let { return it }
 
         val hits = buscarEnIndice(key)
         val result = if (hits != null) {
-            FoodSearchResponse(products = hidratarYSanear(hits))
+            val (productos, quedanMas) = hidratarYSanear(hits, pagina)
+            FoodSearchResponse(products = productos, hasMore = quedanMas)
         } else {
             buscarEnEndpointClasico(key) ?: run {
                 logger.warn(
@@ -282,7 +341,7 @@ class FoodService {
 
         // Un resultado vacío no se cachea: puede ser un fallo transitorio y no "este alimento no
         // existe"; cachearlo congelaría ese falso negativo durante todo el TTL.
-        if (result.products.isNotEmpty()) searchCache.put(key, result)
+        if (result.products.isNotEmpty()) searchCache.put(claveCache, result)
         return result
     }
 
@@ -346,7 +405,10 @@ class FoodService {
      *
      * Un fallo al hidratar un producto concreto descarta ese producto, no la búsqueda entera.
      */
-    private suspend fun hidratarYSanear(hits: List<SearchHit>): List<Product> {
+    private suspend fun hidratarYSanear(
+        hits: List<SearchHit>,
+        pagina: Int = 0
+    ): Pair<List<Product>, Boolean> {
         val candidatos = deduplicarHits(hits)
 
         // El orden que da el índice es el de relevancia y hay que conservarlo, así que cada resultado
@@ -367,7 +429,20 @@ class FoodService {
             }
         }
 
-        for (tanda in porHidratar.take(MAX_HIDRATACIONES).chunked(TANDA_HIDRATACION)) {
+        // Los que el índice ya traía completos salen en la primera página y no se repiten después:
+        // no han gastado ninguna petición, así que no tiene sentido racionarlos.
+        if (pagina > 0) resueltos.clear()
+
+        // La ventana de hidratación de esta página. El índice devuelve hasta CANDIDATOS_DEL_INDICE
+        // candidatos y antes se descartaban todos menos los 12 primeros, sin forma de alcanzarlos:
+        // lo que no entraba en esa tanda era inaccesible para el usuario. Ahora cada página consume
+        // la suya, de modo que el coste por petición sigue siendo el mismo —12 llamadas contra el
+        // límite de 15/min de la IP compartida— pero el catálogo deja de estar amputado.
+        val reparto = repartoDePagina(porHidratar.size, pagina)
+        val ventana = porHidratar.subList(reparto.desde, reparto.hasta)
+        val quedanMas = reparto.quedanMas
+
+        for (tanda in ventana.chunked(TANDA_HIDRATACION)) {
             val resultados = coroutineScope {
                 tanda.map { (indice, hit) -> async { indice to (hit to fetchProduct(hit.code!!)) } }.awaitAll()
             }
@@ -390,7 +465,7 @@ class FoodService {
         // Un mismo producto puede aparecer con dos EAN distintos y el mismo nombre y marca; eso solo
         // se ve una vez hidratado, así que la última pasada de deduplicación va aquí.
         val vistos = mutableSetOf<String>()
-        return resueltos.values.filter { vistos.add(clavePara(it)) }
+        return resueltos.values.filter { vistos.add(clavePara(it)) } to quedanMas
     }
 
     /** Un producto ya pedido antes no gasta petición: la caché de EAN se comparte con el escáner. */
@@ -587,7 +662,7 @@ class FoodService {
          * todo el servidor, así que este número es el que decide cuántas búsquedas en frío caben por
          * minuto (12 → una búsqueda completa por minuto en el peor caso, sin caché).
          */
-        const val MAX_HIDRATACIONES = 12
+
 
         /** Tamaño de la tanda concurrente: acota la ráfaga sin hacer la búsqueda secuencial y lenta. */
         const val TANDA_HIDRATACION = 4

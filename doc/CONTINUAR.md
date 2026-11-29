@@ -222,6 +222,30 @@ exclusión muerta.
 41 %, con techo en unas **1 400 filas**. Si entran McDonald's, Domino's y Telepizza habrá que partir
 la lista en varias antes de llegar ahí, o dejará de compilar con `MethodTooLargeException`.
 
+### Paginación de la búsqueda de marcas
+
+El servidor completa los nutrientes de **12 productos por petición** (`MAX_HIDRATACIONES`), y no por
+tacannería: la API de producto de Open Food Facts permite 15 peticiones por minuto **contra la única
+IP de Render**, compartida por todos los usuarios. El índice devuelve hasta 50 candidatos y los 38
+restantes se descartaban **sin forma de alcanzarlos**: el producto número 13 era inaccesible.
+
+`GET /food/search` acepta ahora `page` (opcional, 0 por defecto, tope 3) y responde `hasMore`. Cada
+página gasta su propio presupuesto de 12 llamadas, así que el coste por petición no cambia. La app
+muestra "Ver más productos de marca" al final de la lista cuando queda algo.
+
+Las marcas se acumulan en su propia lista y **cada tanda reordena el conjunto entero**, porque el
+orden es global: una marca de la segunda tanda puede encajar mejor con lo buscado que un genérico, y
+pegarla al final la dejaría por debajo de cosas peores.
+
+El reparto entre páginas está en `repartoDePagina`, fuera de `FoodService` para poder probarlo sin
+red: es aritmética pura y es donde se cuelan los errores de uno en uno. Cinco tests, incluido que
+una `page` disparatada de la URL no produzca un rango inválido (`subList` lanzaría y la búsqueda
+devolvería un 500).
+
+**Sin verificar en dispositivo**: que el gesto de desplazar la lista dentro de la hoja inferior
+funcione bien. El `LazyColumn` vive dentro de un `ModalBottomSheet`, y ahí el gesto de arrastre
+puede llevárselo la hoja en vez de la lista. No se puede comprobar sin un móvil.
+
 **Lo que sigue abierto** (no corregido, documentado):
 
 - `MealEntry` no guarda nada que identifique un producto de cadena: la exclusión de la conversión

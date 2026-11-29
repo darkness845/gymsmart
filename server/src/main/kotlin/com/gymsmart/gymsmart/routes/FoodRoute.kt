@@ -15,7 +15,10 @@ fun Route.foodRoute(foodService: FoodService) {
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Parámetro q requerido"))
                 return@get
             }
-            call.respond(foodService.searchFood(query))
+            // `page` es opcional y vale 0 si falta o no es un número, de modo que una app antigua
+            // que no lo mande sigue recibiendo la primera página igual que siempre.
+            val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 0
+            call.respond(foodService.searchFood(query, page))
         }
 
         // Búsqueda por código de barras EAN-13

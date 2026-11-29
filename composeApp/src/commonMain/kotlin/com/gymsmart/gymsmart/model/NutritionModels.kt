@@ -81,7 +81,16 @@ fun Nutriments?.estimatedKcalPer100(): Double {
 @Serializable
 data class FoodSearchResponse(
     val products: List<Product> = emptyList(),
-    val upstreamFailed: Boolean = false
+    val upstreamFailed: Boolean = false,
+    /**
+     * true si quedan productos de marca que esta página no ha traído, para ofrecer "ver más".
+     *
+     * El servidor completa los nutrientes de 12 productos por petición, no por tacañería sino
+     * porque la API de producto de Open Food Facts permite 15 peticiones por minuto **contra la
+     * única IP de Render, compartida por todos los usuarios**. Antes lo que no entraba en esos 12
+     * era inalcanzable; ahora se puede pedir la siguiente tanda.
+     */
+    val hasMore: Boolean = false
 )
 
 /**

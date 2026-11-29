@@ -2,6 +2,7 @@ package com.gymsmart.gymsmart.services
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -180,5 +181,60 @@ class FoodServiceTest {
         // La comprobación cruzada solo se aplica si hay macros con los que estimar. Un producto con
         // kcal y sin desglose es pobre, pero no es imposible, y rechazarlo seria inventarse un error.
         assertNotNull(sanearProducto(producto(nutr(kcal = 250.0))))
+    }
+
+    // ── Paginación de la búsqueda ─────────────────────────────────────────────
+    //
+    // El servidor completa los nutrientes de 12 productos por petición porque la API de producto de
+    // Open Food Facts permite 15 peticiones por minuto **contra la única IP de Render**, compartida
+    // por todos los usuarios. Antes lo que no entraba en esos 12 era inalcanzable: no había forma de
+    // pedir el candidato número 13.
+
+    @Test
+    fun la_primera_pagina_coge_los_doce_primeros_y_avisa_de_que_quedan_mas() {
+        val r = repartoDePagina(pendientes = 50, pagina = 0)
+        assertEquals(0, r.desde)
+        assertEquals(12, r.hasta)
+        assertTrue(r.quedanMas)
+    }
+
+    @Test
+    fun cada_pagina_coge_la_siguiente_tanda_sin_repetir_ni_saltarse_ninguna() {
+        // Que el final de una página sea el principio de la siguiente es lo que garantiza que no se
+        // pierda ningún candidato por el camino ni salga dos veces.
+        var anterior = repartoDePagina(50, 0)
+        for (p in 1..3) {
+            val actual = repartoDePagina(50, p)
+            assertEquals(anterior.hasta, actual.desde, "la página $p no continúa donde acabó la anterior")
+            anterior = actual
+        }
+    }
+
+    @Test
+    fun la_ultima_pagina_no_ofrece_ver_mas() {
+        // Decir que quedan más cuando no quedan deja al usuario pulsando un botón que no añade nada.
+        assertFalse(repartoDePagina(pendientes = 24, pagina = 1).quedanMas)
+        assertFalse(repartoDePagina(pendientes = 12, pagina = 0).quedanMas)
+        // Y en el tope de páginas tampoco, aunque el índice tuviera más candidatos.
+        assertFalse(repartoDePagina(pendientes = 500, pagina = 3).quedanMas)
+    }
+
+    @Test
+    fun una_pagina_fuera_de_rango_no_se_sale_de_la_lista() {
+        // La página llega de un parámetro de la URL, así que puede valer cualquier cosa. Lo que no
+        // puede es producir un rango inválido: `subList` lanzaría y la búsqueda devolvería un 500.
+        for (pagina in listOf(-5, 0, 3, 99, Int.MAX_VALUE)) {
+            val r = repartoDePagina(pendientes = 7, pagina = pagina)
+            assertTrue(r.desde in 0..7, "desde fuera de rango con página $pagina")
+            assertTrue(r.hasta in r.desde..7, "hasta fuera de rango con página $pagina")
+        }
+    }
+
+    @Test
+    fun sin_candidatos_pendientes_el_reparto_es_vacio() {
+        val r = repartoDePagina(pendientes = 0, pagina = 0)
+        assertEquals(0, r.desde)
+        assertEquals(0, r.hasta)
+        assertFalse(r.quedanMas)
     }
 }
