@@ -6,10 +6,189 @@
 > [08-backlog-mejoras.md](08-backlog-mejoras.md) (cada hallazgo con su estado).
 > Este documento se actualiza cada vez que se termina algo, no solo al final de la sesión.
 
-**Última actualización**: 2026-11-29 (**tercera capa de datos: 658 productos de 5 cadenas de comida
-rápida**, extraídos de fichas oficiales españolas, con exclusión de la conversión crudo/cocinado.
-Verde en los cuatro targets. Sin commitear. Ver la sección inmediatamente siguiente). Antes:
+**Última actualización**: 2026-11-30 (**CRU-3 cerrado antes de commitear**: un panel de auditoría
+encontró, el mismo día, que un alimento propio podía dividirse por el factor cocido/crudo sin que el
+usuario tocara nada — un "Macarrones con queso" tecleado a 270 kcal/100 g reales se guardaba como
+114,9, un −57 % silencioso, porque "macarrones" coincide con la familia de la pasta y 270 cae dentro
+de su ventana de "verosímil en seco". Arreglado en `PortionPickerSheet`: un alimento propio
+(`product.brands == CUSTOM_FOOD_BRAND`) nunca pasa por `findCookingYield`. Cubre crear y buscar; no
+cubre reabrir desde el historial, que ya pierde la marca por una limitación previa y distinta.
+Detalle en doc/08 §CRU-3. Verde en los cuatro targets con `--rerun-tasks`. Ver la sección
+inmediatamente siguiente). Antes: 2026-11-30 (**dos arreglos en la búsqueda de Open Food Facts**, tras una
+junta de 3 paneles que descartó construir una base de datos propia de supermercados: (1) el filtro
+de calidad ahora cubre 3 errores reales que OFF ya marca y antes se colaban (verificado sobre una
+muestra real de 500 productos españoles, no sobre la lista teórica); (2) la búsqueda relaja la
+consulta a "como mucho falta una palabra" cuando la estricta da cero, porque se midió que "yogur
+natural hacendado" no encontraba nada pese a que el producto existe — OFF etiqueta la misma marca
+blanca unas veces como "hacendado" y otras como "mercadona", sin regla fija. `BUILD SUCCESSFUL` en
+los cuatro targets con `--rerun-tasks`, 4 tests nuevos. Ver la sección inmediatamente siguiente).
+Antes: 2026-11-30 (**alimentos propios**: hasta ahora, un producto que el escáner
+no encontraba era un callejón sin salida — un snackbar y nada más. Ahora se puede crear tecleando
+sus macros por 100 g, desde el fallo del escáner o desde "sin resultados" en la búsqueda. Queda
+ligado al usuario (tabla `custom_foods`, con el mismo patrón que `food_favorites`), se mezcla en la
+búsqueda como un producto de marca más, y si se creó a partir de un código de barras, la próxima vez
+que se escanee el mismo producto se reconoce solo, sin volver a teclear nada. `BUILD SUCCESSFUL` en
+los cuatro targets con `--rerun-tasks`. **Sin verificar en dispositivo.** Sin commitear. Ver la
+sección inmediatamente siguiente). Antes: 2026-11-29 (**tercera capa de datos: 658 productos de 5
+cadenas de comida rápida**, extraídos de fichas oficiales españolas, con exclusión de la conversión
+crudo/cocinado. Verde en los cuatro targets, ya commiteado). Antes:
 2026-11-28 (**fases 1 a 5 de la auditoría de alimentos implementadas**: 177 tests, verde en los cinco targets, sin commitear al remoto todavía. **El servidor hay que redesplegarlo en Render.** Ver la sección inmediatamente siguiente). Antes: 2026-11-27 (**segunda auditoría del día: comité de 5 paneles sobre el registro de alimentos y macros**). Antes: 2026-11-27 (auditoría del comité multidisciplinar sobre el cálculo de kcal — solo diagnóstico, nada implementado). Antes: 2026-11-27 (N3/W5 y limpieza del tema viejo + AUD-16, sin commitear).
+
+## 🟢 2026-11-30 — CRU-3: un alimento propio se dividía por el factor cocido/crudo
+
+Al ir a commitear "alimentos propios" (la función del mismo día), un hallazgo ya escrito en
+`doc/08-backlog-mejoras.md` por un panel de auditoría —todavía sin verificar ni arreglar— describía
+un bug serio: `findCookingYield` decide la conversión crudo/cocinado **solo por el nombre**, y
+"alimentos propios" no se excluía de esa búsqueda como sí lo hacen los productos de cadena de
+restaurante (`RestaurantFoods.kt`).
+
+**Se verificó contra el código real antes de arreglar nada** (no se confió en el hallazgo a ciegas):
+"macarrones" está en la familia de la pasta (`CookingYield.kt`), con `defaultBasis = COOKED` y una
+ventana de "verosímil en seco" de 250 a 400 kcal/100 g. Un "Macarrones con queso" casero tecleado a
+270 kcal/100 g reales (ya cocinado) cae justo dentro de esa ventana, así que `looksAlreadyCooked` no
+lo atrapa: el selector de ración se abre ya en "Cocinado" y divide los macros recién tecleados por
+el factor de la pasta, guardando **114,9 kcal/100 g en vez de 270** — un −57 %, repetido cada vez
+que se reutilizara ese alimento.
+
+**Arreglo**, en `PortionPickerSheet` (`NutritionScreen.kt`): un `Product` con
+`brands == CUSTOM_FOOD_BRAND` nunca llama a `findCookingYield` ni a `isExcludedFromCooking`. Mismo
+principio que los productos de cadena (no tienen base cruda que convertir), pero la exclusión se
+reconoce por la marca del producto —que viaja intacta desde que se crea o se elige en la
+búsqueda— en vez de por un catálogo fijo de nombres, porque un alimento propio es un conjunto
+dinámico por usuario y no se puede enumerar en tiempo de compilación.
+
+**Alcance:** cubre los dos caminos reales de uso (crear y usar al momento; elegir desde la
+búsqueda). No cubre reabrir una comida ya registrada desde el historial, porque ese camino ya
+reconstruye el `Product` sin `brands` por una limitación previa y más amplia (documentada aparte
+para los productos de cadena), así que no distingue ahí si el origen era un alimento propio. No es
+una regresión de este arreglo: ese riesgo ya existía igual antes.
+
+Sin test automático (la lógica vive en un composable privado, sin arnés de test de UI en este
+proyecto). Verificado con `:shared:jvmTest :server:test :composeApp:compileKotlinJvm
+:composeApp:compileDebugKotlinAndroid --rerun-tasks`, verde.
+
+## 🟢 2026-11-30 — Dos arreglos reales en la búsqueda de Open Food Facts
+
+El usuario llevaba días registrando comidas de verdad y notó fallos puntuales en algunos productos
+("me chirría"), y preguntó si convenía buscar otra base de datos o construir una propia de
+supermercados españoles. Antes de tocar nada se montó una **junta de 3 paneles** para no decidir a
+ciegas:
+
+- **Panel A** (viabilidad técnica): de 6 supermercados (Mercadona, Carrefour, Alcampo, Lidl, Dia,
+  Eroski), solo **Eroski** es accesible sin bloqueo — Carrefour y Dia dan 403 como mcdonalds.es,
+  Mercadona es una SPA que exige JavaScript, Alcampo pide login para el catálogo completo, y **Lidl
+  ni siquiera tiene tienda de alimentación online** que mirar.
+- **Panel B** (cuantificación): sobre 21 productos reales de marca blanca, **0 de 21 faltaban o
+  eran erróneos** de forma clara (todos pasaban el propio `sanearProducto` de la app). El problema
+  no es sistemático.
+- **Panel C** (coste-beneficio): aunque se pudiera, el coste de mantenimiento de un catálogo de
+  marca blanca (las recetas cambian sin aviso) no se compensa frente a "alimentos propios", que
+  converge solo, con coste marginal cero, hacia lo que la gente realmente compra.
+
+**Decisión: no se construye ninguna base de datos propia.** En su lugar, dos arreglos concretos,
+verificados con la API real de OFF antes de escribir una línea:
+
+1. **El filtro de calidad (`ERRORES_DESCARTABLES` en `FoodService.kt`) se amplía con 3 errores reales.**
+   No se adivinaron: se sacaron 500 productos españoles reales con ficha completa y se contó qué
+   errores de calidad trae OFF de verdad (no la lista teórica de ~218 posibles, bloqueada además tras
+   un antibot al intentar leerla). De ahí salieron tres tags que afectan a los números y no estaban
+   cubiertos, el más claro confirmado con el propio caso real de ayer: un pan de molde de Alcampo con
+   2,5 g de sal declarados y 0,001 g de sodio (imposible), que **OFF ya tenía marcado** pero el
+   filtro antiguo no miraba esa etiqueta. Se dejó fuera a propósito el tag gemelo sobre el kJ, porque
+   esta app no lee ni muestra el kJ — descartar por un dato que ni se usa habría sido más agresivo de
+   lo necesario.
+
+2. **La búsqueda relaja la consulta cuando la estricta da cero**, en vez de rendirse. Medido:
+   "yogur natural hacendado" devolvía **0** resultados aunque el producto existe (EAN 8480000169990,
+   marca "hacendado"). La causa no es un fallo del motor: Open Food Facts exige que las tres palabras
+   coincidan a la vez, y el etiquetado de marca de la comunidad es inconsistente — de una muestra
+   real, 51 productos llevan "hacendado" tal cual en `brands` y 16 llevan "mercadona" (la cadena
+   matriz) para la misma marca blanca, sin regla fija que traducir a un diccionario de alias. La
+   solución fue relajar la propia consulta: de "las tres palabras a la vez" a "como mucho falta una"
+   (`dejarUnaPalabraFuera` en `FoodService.kt`, con sus combinaciones unidas por `OR`), probado solo
+   a partir de 3 palabras y solo como último recurso tras fallar las consultas estrictas. Verificado
+   con el caso real: con la relajación, un Hacendado auténtico aparece en el puesto 5 de 50, donde
+   antes no aparecía ninguno.
+
+**Verificado:** `BUILD SUCCESSFUL` en los cuatro targets con `--rerun-tasks`. 4 tests nuevos en
+`FoodServiceTest` (28 en total, antes 24), sobre la función de relajación extraída a nivel de
+fichero (mismo patrón que `repartoDePagina`, para poder probarla sin red).
+
+**No verificado:** no se ha probado en dispositivo ni con tráfico real de producción; el efecto de
+la relajación en otras búsquedas reales del usuario no se ha medido más allá del caso que la
+disparó.
+
+## 🟡 2026-11-30 — Alimentos propios (sin commitear, sin probar en dispositivo)
+
+El usuario escaneó un producto real de Alcampo para su cena y no lo encontró. Ni el escáner ni la
+búsqueda ofrecían ninguna salida: el mensaje era "producto no encontrado" y ahí se acababa. Es el
+agujero que ya se había señalado en la primera auditoría de esta sesión (no hay creación manual de
+alimentos) y que, con un caso real delante, el usuario pidió resolver de inmediato llamándolo "el
+pilar fundamental de la app".
+
+**Qué se ha hecho.** Una cuarta capa de datos, la única que no es un catálogo fijo: lo que crea cada
+persona para sí misma.
+
+- **Servidor** (`NutritionService.kt`, `NutritionRoutes.kt`): tabla `custom_foods` por usuario,
+  mismo patrón que `food_favorites` (nombre + 4 macros por 100 g) pero en tabla propia y no
+  reutilizando esa, porque un favorito es un alias de un producto que existe en otro sitio, mientras
+  que un alimento propio **es** la fuente del dato — confundirlas haría que borrar un favorito
+  borrara el único sitio donde viven esos números.
+  - `GET/POST /nutrition/custom-foods`, `DELETE /nutrition/custom-foods/{name}`.
+  - `GET /nutrition/custom-foods/barcode/{code}`: si el alimento se creó a partir de un código de
+    barras, la próxima vez que se escanee el mismo producto se reconoce solo. Índice único
+    `(user_id, barcode)` con `WHERE barcode IS NOT NULL`, para que dos personas puedan comprar el
+    mismo producto sin chocar entre sí pero la misma persona no pueda duplicar el suyo.
+  - `saveCustomFood` hace upsert por código de barras: escanear dos veces el mismo producto
+    corrige la fila existente en vez de crear una segunda y chocar con el índice único.
+  - Turso no admite `NULL` como argumento (ya documentado en ProfileService para
+    `goal_changed_at`): el `INSERT` sin código de barras omite la columna entera en vez de mandar
+    `null`.
+  - Valida con las mismas reglas que una comida (`validateMeal`): rango de kcal/100g (0-902, grasa
+    pura), rango de cada macro (0-100 g), y el nombre comparte `MAX_NAME_LENGTH` para que lo que se
+    cree aquí siempre se pueda guardar después como el nombre de una comida.
+- **Cliente**: pantalla `CreateCustomFoodSheet`, con dos puntos de entrada:
+  1. El escáner, cuando el código no se encuentra. Antes de ofrecer "crear", comprueba si ya se
+     creó ese alimento la vez anterior (`findCustomFoodByBarcode`) y si es así va directo al
+     selector de ración — nunca vuelve a pedir que se teclee lo mismo dos veces.
+  2. La búsqueda, cuando no hay resultados: botón "Crear '{lo que se escribió}' como alimento", con
+     el nombre ya puesto.
+  Los alimentos propios se mezclan en la búsqueda **como un producto de marca más** (compiten por
+  relevancia de nombre, sin empujón), a diferencia de las cadenas de restaurante: una cadena es un
+  catálogo fijo que conviene priorizar, un alimento propio es un dato dinámico más, como cualquier
+  producto escaneado.
+  Se piden los macros **por 100 g**, no por ración, porque así es como el Reglamento (UE) 1169/2011
+  obliga a imprimir la etiqueta de cualquier producto envasado en España: la persona copia los
+  números tal cual los tiene delante, sin calcular nada.
+
+**Verificado:** `BUILD SUCCESSFUL` en `:shared:jvmTest :server:test :server:compileKotlin
+:composeApp:compileKotlinJvm :composeApp:compileDebugKotlinAndroid`, con `--rerun-tasks`.
+
+**No verificado, y hay que decirlo claro:**
+- **Nada de esto se ha probado en un dispositivo real.** El flujo completo (escanear → no
+  encontrado → crear → guardar → volver al selector de ración → registrar la comida) solo se ha
+  comprobado por lectura de código y por compilación, no ejecutándolo.
+- No hay tests nuevos de servidor para `validateCustomFood` ni para el upsert por código de barras:
+  sigue el mismo patrón que `validateMeal` y `addFavorite`, que tampoco los tienen hoy. Es una
+  deuda preexistente, no algo que este cambio empeore, pero conviene saber que no está cubierto.
+- No se ha commiteado. El árbol tiene cambios en `NutritionService.kt` (server y cliente),
+  `NutritionRoutes.kt`, `NutritionModels.kt` (server y cliente), `MealEntry.kt`, `FoodRoute.kt` (sin
+  tocar, se dejó la ruta de barcode clásica intacta) y `NutritionScreen.kt`.
+
+**Qué falta, si se quiere ampliar:** no hay forma de editar o borrar un alimento propio desde la
+interfaz (el endpoint `DELETE` existe, pero ninguna pantalla lo llama); y los favoritos y el
+historial no distinguen un alimento propio de uno de marca al reabrirlo, así que si se edita después
+el alimento propio original, las comidas ya registradas con los valores viejos no se actualizan
+—mismo comportamiento que ya tiene cualquier otro alimento en esta app, no es nuevo de esta función—.
+
+**Hallazgo nuevo (2026-11-30, mismo día, por petición del usuario de auditar crudo/cocido): CRU-3.**
+Un alimento propio pasa por el mismo `findCookingYield`/`PortionPickerSheet` que cualquier producto,
+pero sus macros son del plato **ya cocinado** tal como la persona lo pesó, no de una etiqueta en base
+cruda. Para nombres que caen en una familia con `defaultBasis = COOKED` (pasta, arroz, legumbres), el
+selector divide esos macros por defecto, sin que el usuario toque nada. Medido: "Macarrones con
+queso" a 270 kcal/100 g reales se guarda y muestra a 114,9 (−57 %). Detalle completo, cita de líneas
+y alcance acotado en `doc/08-backlog-mejoras.md` (CRU-3). **Diagnóstico solo, nada implementado**: es
+una decisión de diseño, no un número que corregir a secas.
 
 ## 🟢 2026-11-29 — Productos de cadenas de restauración (tercera capa de datos)
 

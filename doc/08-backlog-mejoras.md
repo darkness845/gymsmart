@@ -334,6 +334,52 @@ el uso real lo justifica. Verificado con `:server:compileKotlin`. | `BodyAnalysi
 - **UI-2 — El nombre del usuario puede mostrar un mensaje del servidor**: `ProfileScreen.kt:137` hace
   `response.user?.name ?: response.message` → la cabecera puede mostrar literalmente "No hay sesión
   activa" como si fuera el nombre.
+- ✅ **CRU-3 — RESUELTO (2026-11-30), mismo día del hallazgo.** Un alimento propio podía dividirse por
+  el factor cocido/crudo sin que el usuario tocara nada, encontrado por un panel de auditoría al
+  revisar la función de "alimentos propios" del mismo día (entonces aún sin commitear). Arreglado en
+  `PortionPickerSheet` (`NutritionScreen.kt`): se añade `esAlimentoPropio = product.brands ==
+  CUSTOM_FOOD_BRAND`, y si es cierto no se llama ni a `findCookingYield` ni a
+  `isExcludedFromCooking` — directamente no hay factor que ofrecer, igual que para un producto de
+  cadena de restaurante, solo que aquí la exclusión se reconoce por la marca del producto (que viaja
+  intacta desde que se crea o se elige en la búsqueda) en vez de por un catálogo fijo de nombres,
+  porque un alimento propio no es una lista cerrada que se pueda enumerar.
+  **Alcance del arreglo**: cubre crear un alimento y usarlo al momento, y elegirlo desde la
+  búsqueda — los dos caminos reales de uso. **No cubre** reabrir una comida ya registrada desde el
+  historial: ese camino reconstruye el `Product` sin `brands` (limitación ya conocida y documentada
+  aparte para los productos de cadena, no nueva de este arreglo), así que no puede distinguir ahí si
+  el alimento original era propio. No es una regresión: antes de este arreglo el historial tampoco lo
+  distinguía y el riesgo ya existía igual; simplemente no se ha cerrado ese segundo camino porque
+  depende de un arreglo más amplio (que `MealEntry` guarde algo que identifique el origen) ya anotado
+  en otra parte de este backlog. Sin test automático — la lógica vive en un composable privado de
+  `NutritionScreen.kt`, igual que el resto de la pantalla, sin arnés de test de UI en este proyecto;
+  verificado por lectura de código y con `:shared:jvmTest :server:test :composeApp:compileKotlinJvm
+  :composeApp:compileDebugKotlinAndroid --rerun-tasks` en verde.
+
+  **Diagnóstico original, para contexto:** `CreateCustomFoodSheet` pide los macros de **lo que la
+  persona pesó y comió ya cocinado** (no hay etiqueta de fábrica que garantice base cruda, al
+  contrario que un producto de Open Food Facts), pero el alimento creado se convierte en un `Product`
+  normal y entra en el mismo `PortionPickerSheet` que cualquier otro (`NutritionScreen.kt:417`,
+  `NutritionScreen.kt:1810`). Si el nombre coincide con una familia de cereales/legumbres
+  (`defaultBasis = WeighBasis.COOKED`, p. ej. pasta en `CookingYield.kt:567-586`), el selector abre
+  **ya en "Cocinado"** (`NutritionScreen.kt:1832`: `autoYield?.defaultBasis ?: WeighBasis.RAW`, con
+  `initialBasis` nulo en un alimento nuevo) y `per100()` (`NutritionScreen.kt:1847-1848`) divide de
+  inmediato los macros recién tecleados. Ejemplo medido: "Macarrones con queso" tecleado a 270
+  kcal/100 g, 10 g proteína, 30 g hidratos, 11 g grasa (reales, cocinados) se guarda y muestra como
+  **114,9 kcal/100 g** — un **−57 %** — porque 270 kcal/100 g cae entre el suelo de cordura de la
+  pasta (250, pensado para separar seco/cocido de productos envasados) y su techo (400), así que
+  `looksAlreadyCooked` no lo atrapa. `CUSTOM_FOOD_BRAND` (`"Tuyo"`) no se usa en ningún sitio para
+  excluir o marcar la conversión (verificado: no aparece en `CookingYield.kt` ni en la lógica de
+  `PortionPickerSheet`). El servidor no añade salvaguarda (`validateCustomFood` solo acota rangos
+  absolutos, y 114,9 kcal/100 g pasa sin problema), y el error queda **guardado como el alimento
+  propio de esa persona**: cada vez que se reutilice, se repetirá el mismo `defaultBasis` y volverá a
+  dividir. **Acotado, no universal**: el suelo numérico (`minRawKcalPer100`) sí bloquea la mayoría de
+  guisos de cereal/legumbre caseros, que suelen quedar por debajo de 250 kcal/100 g; el hueco real es
+  la franja 250-400 de esa familia (platos con queso, nata o aceite abundante) y, aparte, cualquier
+  alimento propio de carne/pescado si el usuario pulsa a mano "Cocinado" (ahí no hay suelo, solo
+  techo, y el techo no protege porque un plato casero rara vez lo alcanza). Sin test que lo cubra.
+  Sin implementar: es una decisión de diseño (¿los alimentos propios deberían quedar siempre excluidos
+  de `findCookingYield`? ¿pedir la base al crearlos?), no solo un número que corregir. | `CookingYield.kt`,
+  `NutritionScreen.kt`
 
 ---
 
