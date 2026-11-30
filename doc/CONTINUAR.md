@@ -6,7 +6,9 @@
 > [08-backlog-mejoras.md](08-backlog-mejoras.md) (cada hallazgo con su estado).
 > Este documento se actualiza cada vez que se termina algo, no solo al final de la sesión.
 
-**Última actualización**: 2026-11-30 (**productos de otro país colándose en la búsqueda de marca**,
+**Última actualización**: 2026-11-30 (**tres arreglos pedidos por el usuario: RIR en "Última vez",
+objetivo de kcal congelado por día, y aviso diario de las 22:30 para refrescar la pulsera**. Ver la
+sección inmediatamente siguiente). Antes: 2026-11-30 (**productos de otro país colándose en la búsqueda de marca**,
 reportado por el usuario con captura real: buscar "McDonald's" devolvía productos rusos y
 estadounidenses por delante de los 83 McDonald's España curados. Causa: la tercera consulta de
 `buscarEnIndice` no lleva filtro de país a propósito (es el último recurso cuando las que sí filtran
@@ -45,6 +47,69 @@ sección inmediatamente siguiente). Antes: 2026-11-29 (**tercera capa de datos: 
 cadenas de comida rápida**, extraídos de fichas oficiales españolas, con exclusión de la conversión
 crudo/cocinado. Verde en los cuatro targets, ya commiteado). Antes:
 2026-11-28 (**fases 1 a 5 de la auditoría de alimentos implementadas**: 177 tests, verde en los cinco targets, sin commitear al remoto todavía. **El servidor hay que redesplegarlo en Render.** Ver la sección inmediatamente siguiente). Antes: 2026-11-27 (**segunda auditoría del día: comité de 5 paneles sobre el registro de alimentos y macros**). Antes: 2026-11-27 (auditoría del comité multidisciplinar sobre el cálculo de kcal — solo diagnóstico, nada implementado). Antes: 2026-11-27 (N3/W5 y limpieza del tema viejo + AUD-16, sin commitear).
+
+## 🟡 2026-11-30 — Tres arreglos pedidos por el usuario (sin commitear, sin probar en dispositivo)
+
+El usuario pidió tres cosas sueltas, con una captura de la pantalla de entreno de ejemplo:
+
+**1. RIR en la caja "Última vez".** La caja naranja de `WorkoutLogScreen.kt` (la que dice "Última
+vez" y debajo "Serie 2: 17,5 kg · 10 reps") no enseñaba el RIR de esa serie, aunque el dato ya existe
+en el modelo (`WorkoutSet.rir`) y ya se guarda y se muestra en la lista de "Series de este ejercicio"
+de más abajo — solo faltaba en esta caja concreta. Arreglo de una línea en `WorkoutLogScreen.kt`
+(~L300): si `ref.rir` no es nulo, se añade " · RIR x" al texto, con el mismo `rirLabel()` que ya usa
+el resto de la pantalla.
+
+**2. El objetivo de kcal de un día pasado ya no se recalcula con el perfil de hoy.** Diagnóstico: no
+existía ninguna tabla que guardara el objetivo por día — `/profile/me` recalculaba siempre con el
+perfil **actual** (peso de hoy, factor del autoajuste de hoy, media de activas de hoy), así que abrir
+un lunes pasado en Nutrición mostraba un objetivo que cambiaba cada vez que cambiaba el perfil, no el
+que de verdad tocaba ese lunes. Los "14 días" que el usuario mencionó (`WEARABLE_AVERAGE_DAYS`) son la
+ventana de la media de activas de la pulsera, un concepto distinto, intacto.
+
+Arreglo:
+- Servidor: tabla nueva `daily_kcal_goals` (`user_id, day, kcal, protein_g, carbs_g, fat_g`),
+  `ProfileService.saveDailyKcalGoal`/`getDailyKcalGoal`. `GET /profile/me` acepta ahora `date` (el día
+  que se mira) e `isToday` (si ese día es hoy **para el reloj del usuario** — lo manda el cliente,
+  porque el servidor no puede saberlo de forma fiable con su propia zona horaria). Si `isToday`, se
+  recalcula como siempre y se guarda/sobrescribe esa fila (converge al último valor del día según va
+  cambiando la media de activas, y a partir de medianoche nadie vuelve a tocarla). Si no, se lee la
+  fila guardada; si no existe (día anterior a este cambio), se degrada al cálculo en vivo de siempre —
+  "si no existe forma de recuperar los anteriores, que se empiece a guardar desde ahora", tal cual lo
+  pidió el usuario. `POST /profile/save` también guarda la fila de hoy, para que un cambio de perfil a
+  mitad de día se refleje.
+- Cliente: `NutritionScreen.kt` manda `date = selectedDate` e `isToday` (ya calculado) en la llamada
+  que ya hacía en `LaunchedEffect(selectedDate)`.
+- Nuevo `NutritionMath.StoredDailyGoal` (shared) y `storedGoalPayload` (servidor): un día histórico
+  solo trae las 4 cifras guardadas, así que los avisos de ese objetivo (límite de ritmo, suelo, macros
+  degradados...) van a su valor por defecto — no se reconstruyen retroactivamente para un día pasado.
+
+**3. Aviso diario a las 22:30 para refrescar la app de la pulsera.** Mismo patrón que el aviso de fin
+de descanso (`RestAlarmReceiver`, `AlarmManager`), pero con `RTC_WAKEUP` (hora de reloj) en vez de
+`ELAPSED_REALTIME_WAKEUP` (relativo), porque aquí importa "todos los días a las 22:30" y no "dentro de
+N segundos". Nuevo `HealthSyncReminder.kt` (calcula la próxima hora de disparo y programa la alarma) y
+`HealthSyncReminderReceiver.kt` (dispara la notificación y reprograma la de mañana — se reencadena
+solo). El receptor también escucha `BOOT_COMPLETED`/`MY_PACKAGE_REPLACED` (nuevo permiso
+`RECEIVE_BOOT_COMPLETED`) porque `AlarmManager` olvida las alarmas al reiniciar el teléfono, y
+`MainActivity.onCreate` reprograma también en cada arranque de la app y pide el permiso de
+notificaciones si falta (antes solo se pedía al entrar a una sesión de entreno, así que un usuario que
+solo usara Nutrición nunca lo habría concedido y el aviso no habría sonado nunca). Todo vive en
+`androidMain`: Health Connect ya es Android-only en este proyecto, no hace falta abstracción
+`expect`/`actual` en `commonMain` para esto.
+
+**Verificado:** `BUILD SUCCESSFUL` en `:shared:jvmTest :server:compileKotlin :composeApp:compileKotlinJvm
+:composeApp:compileDebugKotlinAndroid` con `--rerun-tasks`.
+
+**No verificado, y hay que decirlo claro:**
+- Nada de esto se ha probado en un dispositivo real: ni que la caja de RIR se vea bien, ni que el
+  objetivo histórico se congele de verdad al mirar un día pasado, ni que la notificación de las 22:30
+  llegue (eso depende del sistema operativo real, no se puede comprobar compilando).
+- **El servidor hay que redesplegarlo en Render**: sin eso, `/profile/me` sigue recalculando siempre
+  en vivo y la tabla `daily_kcal_goals` ni siquiera se crea, porque toda esta parte vive en el
+  servidor.
+- No hay tests nuevos para `saveDailyKcalGoal`/`getDailyKcalGoal`: mismo patrón sin test que
+  `saveAdaptiveTdee`/`getWeightHistory`, deuda preexistente del archivo, no algo que este cambio
+  empeore.
+- No se ha commiteado.
 
 ## 🟢 2026-11-30 — Productos de otro país en la búsqueda de marca
 

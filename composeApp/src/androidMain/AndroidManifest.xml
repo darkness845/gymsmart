@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Para que el aviso diario de las 22:30 (recordar refrescar la app de la pulsera) se
+         reprograme solo tras reiniciar el telefono, sin depender de que se abra GymSmart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.health.READ_STEPS"/>
     <uses-permission android:name="android.permission.health.READ_ACTIVE_CALORIES_BURNED"/>
     <uses-permission android:name="android.permission.CAMERA" />
@@ -59,6 +62,18 @@
         <receiver
                 android:name=".services.RestAlarmReceiver"
                 android:exported="false"/>
+
+        <!-- Aviso diario a las 22:30 para recordar refrescar la app de la pulsera. No exportado:
+             solo lo despierta la alarma propia o el sistema (reinicio/actualizacion), nunca otra
+             aplicacion. -->
+        <receiver
+                android:name=".services.HealthSyncReminderReceiver"
+                android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
 
     </application>
 

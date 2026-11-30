@@ -297,7 +297,10 @@ fun WorkoutLogScreen(
                             )
                         }
                         Spacer(Modifier.height(3.dp))
-                        Text("Serie ${refIndex + 1}: ${exercise.setLabel(ref)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.textPrimary)
+                        Text(
+                            "Serie ${refIndex + 1}: ${exercise.setLabel(ref)}" + (ref.rir?.let { " · RIR ${rirLabel(it)}" } ?: ""),
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold, color = p.textPrimary
+                        )
                     }
                 } else if (exercise.lastSession.isNotEmpty()) {
                     // Primera vez con el ejercicio: no se dice nada. Solo si ya se hizo y esta serie es nueva.

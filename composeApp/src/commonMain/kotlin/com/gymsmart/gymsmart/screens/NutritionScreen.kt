@@ -266,7 +266,9 @@ private fun NutritionScreenContent(
             avgActiveKcal = energy.takeIf { it.hasData }?.averageActiveKcal,
             // El arrastre solo tiene sentido para hoy. Aplicarlo a un día pasado falsearía su
             // objetivo con actividad que no es suya (BUG-N7 de la revisión técnica).
-            carryOverKcal = if (isToday) energy.carryOverKcal else 0.0
+            carryOverKcal = if (isToday) energy.carryOverKcal else 0.0,
+            date = selectedDate.toString(),
+            isToday = isToday
         )
             .onSuccess { response ->
                 targets     = response.targets

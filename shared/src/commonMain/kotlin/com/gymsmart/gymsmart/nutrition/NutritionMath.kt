@@ -461,6 +461,17 @@ object NutritionMath {
 
     // ── Objetivo diario y macros ──────────────────────────────────────────────
 
+    /**
+     * El objetivo de un día **tal y como se guardó ese día**, para un día pasado que ya no debe
+     * recalcularse con el perfil de hoy (peso, autoajuste o media de activas pueden haber cambiado).
+     */
+    data class StoredDailyGoal(
+        val targetKcal: Int,
+        val proteinG:   Int,
+        val carbsG:     Int,
+        val fatG:       Int
+    )
+
     data class TargetResult(
         val bmr:            Int,
         val tdee:           Int,

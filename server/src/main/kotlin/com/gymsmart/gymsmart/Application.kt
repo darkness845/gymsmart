@@ -50,6 +50,7 @@ fun Application.module() {
         gpsService.initTables()
         workoutService.initTable()
         profileService.initSubscriptionTable()
+        profileService.initDailyKcalGoalsTable()
     }
 
     configureRouting(userService, nutritionService, profileService, gpsService, workoutService)

@@ -36,16 +36,28 @@ class ProfileService(private val client: HttpClient) {
      * En modo pulsera hay que pasarle [energy]: el servidor no tiene acceso a Health Connect, así que
      * es el cliente quien aporta la media de días completos y el arrastre de ayer. Sin eso el objetivo
      * cae al BMR puro, que es conservador pero no inventa actividad que no se ha podido medir.
+     *
+     * @param date día que se está consultando (el que tiene abierto Nutrición), en formato ISO
+     *   (`2026-11-30`). `null` significa "hoy", igual que antes de que existiera este parámetro.
+     * @param isToday si [date] es el día de hoy **para el reloj del usuario**. Para un día pasado el
+     *   servidor devuelve el objetivo tal y como se guardó ese día (si existe), en vez de recalcularlo
+     *   con el perfil de hoy — de lo contrario un lunes pasado cambiaría de objetivo cada vez que
+     *   cambiara el peso o el autoajuste. Se manda explícito en vez de dejar que el servidor compare
+     *   contra su propio reloj porque este vive en otra zona horaria.
      */
     suspend fun getProfileResponse(
         avgActiveKcal: Double? = null,
-        carryOverKcal: Double = 0.0
+        carryOverKcal: Double = 0.0,
+        date: String? = null,
+        isToday: Boolean = true
     ): Result<ProfileResponse> = runCatching {
         client.get("$base/profile/me") {
             if (avgActiveKcal != null) {
                 parameter("avgActiveKcal", avgActiveKcal)
                 parameter("carryOverKcal", carryOverKcal)
             }
+            if (date != null) parameter("date", date)
+            parameter("isToday", isToday)
         }.body<ProfileResponse>()
     }
 

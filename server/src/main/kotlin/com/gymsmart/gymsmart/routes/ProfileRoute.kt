@@ -105,6 +105,36 @@ private fun profilePayload(profile: UserProfile, targets: NutritionMath.TargetRe
         }
     }
 
+/**
+ * Igual que [profilePayload] pero para un objetivo **histórico guardado** (ver
+ * `ProfileService.getDailyKcalGoal`): solo se conocen las cuatro cifras de ese día, así que el resto
+ * de banderas (avisos de límite, suelo, macros degradados...) van a su valor por defecto — no
+ * aplican retroactivamente a un día que ya pasó.
+ */
+private fun storedGoalPayload(profile: UserProfile, stored: NutritionMath.StoredDailyGoal) =
+    buildJsonObject {
+        putJsonObject("profile") {
+            put("userId",        profile.userId)
+            put("weightKg",      profile.weightKg)
+            put("heightCm",      profile.heightCm)
+            put("age",           profile.age)
+            put("sex",           profile.sex)
+            put("activityLevel", profile.activityLevel)
+            put("goal",          profile.goal)
+            put("goalRate",      profile.goalRate)
+        }
+        putJsonObject("targets") {
+            put("bmr",        0)
+            put("tdee",       stored.targetKcal)
+            put("targetKcal", stored.targetKcal)
+            put("proteinG",   stored.proteinG)
+            put("carbsG",     stored.carbsG)
+            put("fatG",       stored.fatG)
+            put("bmi",         0.0)
+            put("bmiCategory", "")
+        }
+    }
+
 fun Route.profileRoutes(
     profileService:   ProfileService,
     userService:      UserService,
@@ -143,8 +173,30 @@ fun Route.profileRoutes(
             val carryOver = call.request.queryParameters["carryOverKcal"].asFiniteInRange(-MAX_ACTIVE_KCAL, MAX_ACTIVE_KCAL)
                 ?: return@get call.respond(HttpStatusCode.BadRequest, "carryOverKcal fuera de rango")
 
-            val targets = profileService.computeTargets(profile, avgActive, carryOver)
-            call.respond(HttpStatusCode.OK, profilePayload(profile, targets))
+            // El cliente dice qué día mira y si es "hoy" para SU reloj — el servidor no puede
+            // deducirlo del suyo porque vive en otra zona horaria.
+            val day = call.request.queryParameters["date"] ?: LocalDate.now().toString()
+            val isToday = call.request.queryParameters["isToday"]?.toBooleanStrictOrNull() ?: true
+
+            if (isToday) {
+                // Se recalcula y se guarda SIEMPRE que es hoy: así el valor converge al último
+                // calculado del día (la media de activas de la pulsera cambia a lo largo del día) y
+                // a partir de medianoche queda fijo, porque ninguna llamada futura para ese día vuelve
+                // a marcarlo como "hoy".
+                val targets = profileService.computeTargets(profile, avgActive, carryOver)
+                profileService.saveDailyKcalGoal(session.userId, day, targets)
+                call.respond(HttpStatusCode.OK, profilePayload(profile, targets))
+            } else {
+                val stored = profileService.getDailyKcalGoal(session.userId, day)
+                if (stored != null) {
+                    call.respond(HttpStatusCode.OK, storedGoalPayload(profile, stored))
+                } else {
+                    // Día anterior a que existiera esta tabla: no hay nada que recuperar, se degrada
+                    // al cálculo en vivo de siempre (mismo comportamiento que antes de este cambio).
+                    val targets = profileService.computeTargets(profile, avgActive, carryOver)
+                    call.respond(HttpStatusCode.OK, profilePayload(profile, targets))
+                }
+            }
         }
 
         // POST /profile/adaptive — mide el gasto real y ajusta el objetivo si hay datos suficientes.
@@ -272,6 +324,9 @@ fun Route.profileRoutes(
             val avgActive = call.request.queryParameters["avgActiveKcal"].asFiniteInRange(0.0, MAX_ACTIVE_KCAL)
                 ?: return@post call.respond(HttpStatusCode.BadRequest, "avgActiveKcal fuera de rango")
             val targets = profileService.computeTargets(profile, avgActive)
+            // Igual que /profile/me cuando es hoy: el objetivo de hoy tiene que reflejar el perfil
+            // que se acaba de guardar, no el de antes de editarlo.
+            profileService.saveDailyKcalGoal(session.userId, LocalDate.now().toString(), targets)
 
             call.respond(HttpStatusCode.OK, profilePayload(profile, targets))
         }

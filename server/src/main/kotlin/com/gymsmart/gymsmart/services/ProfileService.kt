@@ -266,6 +266,60 @@ class ProfileService(private val turso: TursoService) {
     """.trimIndent())
     }
 
+    /**
+     * Objetivo de kcal/macros **del día**, congelado en el momento en que se calculó.
+     *
+     * Antes, abrir un día pasado en Nutrición recalculaba el objetivo con el perfil de **hoy** (peso
+     * actual, factor del autoajuste actual, media de activas actual), así que un lunes dejaba de decir
+     * lo que de verdad tocaba comer ese lunes en cuanto el perfil cambiaba — por ejemplo al bajar de
+     * peso o al recalcularse el autoajuste. Esta tabla guarda, por día, el objetivo tal y como se
+     * calculó ese día, para que un día pasado siga enseñando lo que tocaba entonces.
+     */
+    suspend fun initDailyKcalGoalsTable() {
+        turso.execute("""
+        CREATE TABLE IF NOT EXISTS daily_kcal_goals (
+            user_id   TEXT    NOT NULL,
+            day       TEXT    NOT NULL,
+            kcal      INTEGER NOT NULL,
+            protein_g INTEGER NOT NULL,
+            carbs_g   INTEGER NOT NULL,
+            fat_g     INTEGER NOT NULL,
+            PRIMARY KEY (user_id, day),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """.trimIndent())
+    }
+
+    /**
+     * Guarda (o actualiza) el objetivo de hoy. Se llama en cada `/profile/me` de **hoy**, nunca de un
+     * día pasado: así el valor converge al último calculado del día según va cambiando la media de
+     * activas, y a partir de medianoche queda fijo para siempre, sin que nada vuelva a tocarlo.
+     */
+    suspend fun saveDailyKcalGoal(userId: String, day: String, targets: NutritionTargets) {
+        turso.execute(
+            """
+            INSERT OR REPLACE INTO daily_kcal_goals (user_id, day, kcal, protein_g, carbs_g, fat_g)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """.trimIndent(),
+            listOf(userId, day, targets.targetKcal.toString(), targets.proteinG.toString(), targets.carbsG.toString(), targets.fatG.toString())
+        )
+    }
+
+    /** El objetivo tal y como se guardó ese día, o `null` si ese día es anterior a que existiera esto. */
+    suspend fun getDailyKcalGoal(userId: String, day: String): NutritionMath.StoredDailyGoal? {
+        val result = turso.execute(
+            "SELECT kcal, protein_g, carbs_g, fat_g FROM daily_kcal_goals WHERE user_id = ? AND day = ?",
+            listOf(userId, day)
+        )
+        val row = turso.extractRows(result).firstOrNull() ?: return null
+        return NutritionMath.StoredDailyGoal(
+            targetKcal = row.getOrNull(0)?.toIntOrNull() ?: return null,
+            proteinG   = row.getOrNull(1)?.toIntOrNull() ?: return null,
+            carbsG     = row.getOrNull(2)?.toIntOrNull() ?: return null,
+            fatG       = row.getOrNull(3)?.toIntOrNull() ?: return null
+        )
+    }
+
     // ── CRUD ──────────────────────────────────────────────────────────────────
 
     suspend fun upsertProfile(
