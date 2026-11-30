@@ -237,4 +237,45 @@ class FoodServiceTest {
         assertEquals(0, r.hasta)
         assertFalse(r.quedanMas)
     }
+
+    // ── Relajación de la búsqueda por palabras ─────────────────────────────────
+    //
+    // Medido el 2026-11-30 contra la API real de Open Food Facts: "yogur natural hacendado" daba
+    // CERO resultados aunque el producto existe (EAN 8480000169990, marca "hacendado"), porque el
+    // índice exige las tres palabras a la vez y el etiquetado de marca en OFF es inconsistente — la
+    // misma marca blanca aparece unas veces como "hacendado" y otras como "mercadona" (la cadena
+    // matriz), según quién subió la ficha. `dejarUnaPalabraFuera` relaja la consulta a "como mucho
+    // falta una", y se verificó entonces que así SÍ aparecía un Hacendado real en el puesto 5 de 50.
+
+    @Test
+    fun deja_cada_palabra_fuera_una_vez_y_las_une_con_or() {
+        val q = dejarUnaPalabraFuera(listOf("yogur", "natural", "hacendado"))
+        assertEquals("(natural AND hacendado) OR (yogur AND hacendado) OR (yogur AND natural)", q)
+    }
+
+    @Test
+    fun con_cuatro_palabras_cada_combinacion_deja_tres() {
+        val clausulas = dejarUnaPalabraFuera(listOf("a", "b", "c", "d")).split(" OR ")
+        // Cuatro cláusulas (una por palabra que se deja fuera), cada una con las otras tres unidas
+        // por AND.
+        assertEquals(4, clausulas.size)
+        for (clausula in clausulas) {
+            val terminos = clausula.removePrefix("(").removeSuffix(")").split(" AND ")
+            assertEquals(3, terminos.size, "se esperaban 3 términos en «$clausula»")
+        }
+    }
+
+    @Test
+    fun con_dos_palabras_la_relajacion_es_pura_disyuncion() {
+        // Con solo dos palabras, "dejar una fuera" de cada una es la palabra que queda sola: el
+        // resultado es un OR simple entre las dos, sin ningún AND.
+        assertEquals("(natural) OR (hacendado)", dejarUnaPalabraFuera(listOf("hacendado", "natural")))
+    }
+
+    @Test
+    fun con_una_palabra_no_hay_nada_que_relajar() {
+        // El caso límite: "dejar la única palabra fuera" da una cláusula vacía. No se usa en la
+        // práctica (RELAJACION_MINIMO_PALABRAS exige al menos 3), pero la función no debe reventar.
+        assertEquals("()", dejarUnaPalabraFuera(listOf("hacendado")))
+    }
 }

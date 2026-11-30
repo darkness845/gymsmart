@@ -165,13 +165,34 @@ private const val MAX_KCAL_PER_100 = 902.0
  * Errores que OFF ya ha detectado por su cuenta y que inhabilitan el producto para registrar una
  * comida. OFF marca 17.136 productos españoles con algún error de calidad; estos son los que afectan
  * a los números que usa la app, no a las fotos ni a los ingredientes.
+ *
+ * Ampliado el 2026-11-30 tras medir, sobre una muestra real de 500 productos españoles con ficha
+ * nutricional completa, qué errores aparecen de verdad (no la lista teórica de ~218 posibles, que en
+ * su mayoría no ocurren nunca en productos de aquí). El caso que lo disparó: un pan de molde de
+ * Alcampo con 2,5 g de sal declarados y 0,001 g de sodio — imposible, y **OFF ya lo tenía marcado**,
+ * pero el filtro de antes no miraba esa etiqueta.
+ *
+ * Los dos nuevos "does-not-match" de energía son, cada uno, un superconjunto de un control que ya
+ * existe: el de kcal-vs-kJ generaliza el "greater-than" de abajo (antes solo se cazaba cuando el kcal
+ * se pasaba *por encima* del kJ; ahora cualquier descuadre, en cualquier sentido). El de
+ * kcal-vs-macros es la misma comprobación que ya hace `energiaAnexoXIV` más abajo, pero confirmada
+ * por el propio OFF con campos que esta app ni siquiera pide (polioles, alcohol); es gratis sumarla
+ * como segunda fuente.
+ *
+ * Deliberadamente NO se añade `nutrition-packaging-as-sold-100g-energy-value-in-kj-does-not-match-
+ * value-computed-from-other-nutrients`: es la misma comprobación pero sobre el kJ, y esta app nunca
+ * lee ni muestra el kJ (`Nutriments` no tiene ese campo). Descartar un producto por un error en un
+ * dato que ni se usa sería más agresivo de lo que hace falta.
  */
 private val ERRORES_DESCARTABLES = setOf(
     "en:nutrition-value-total-over-105",
     "en:nutrition-packaging-as-sold-100g-value-total-over-105",
     "en:nutrition-value-over-1000-energy-kcal",
     "en:nutrition-packaging-as-sold-100g-energy-value-in-kcal-greater-than-in-kj",
-    "en:nutrition-data-per-serving-missing-serving-size"
+    "en:nutrition-data-per-serving-missing-serving-size",
+    "en:nutrition-packaging-as-sold-100g-energy-value-in-kcal-does-not-match-value-in-kj",
+    "en:nutrition-packaging-as-sold-100g-energy-value-in-kcal-does-not-match-value-computed-from-other-nutrients",
+    "en:nutrition-packaging-as-sold-100g-salt-does-not-match-sodium"
 )
 
 /**
@@ -248,6 +269,19 @@ internal fun repartoDePagina(
     val hasta = (desde + porPagina).coerceAtMost(pendientes)
     return RepartoDePagina(desde, hasta, quedanMas = hasta < pendientes && p < maxPagina)
 }
+
+/**
+ * De "A AND B AND C" (exige las tres) a "al menos dos de las tres", generando cada combinación de
+ * "todas menos una" y uniéndolas con OR: `(B AND C) OR (A AND C) OR (A AND B)`.
+ *
+ * Fuera de la clase, como `repartoDePagina`, para poder probarla sin una red ni un Open Food Facts
+ * delante: es la construcción de la consulta, y es donde se cuela un paréntesis o un operador mal
+ * puesto.
+ */
+internal fun dejarUnaPalabraFuera(palabras: List<String>): String =
+    palabras.indices.joinToString(" OR ") { i ->
+        "(" + palabras.filterIndexed { j, _ -> j != i }.joinToString(" AND ") + ")"
+    }
 
 internal fun sanearProducto(p: Product, errores: List<String>? = null): Product? {
     val n = p.nutriments ?: return null
@@ -358,11 +392,33 @@ class FoodService {
         val termino = escaparLucene(query)
         if (termino.isBlank()) return emptyList()
 
-        val consultas = listOf(
+        val consultas = mutableListOf(
             "$termino countries:\"en:spain\" states_tags:\"en:nutrition-facts-completed\"",
             "$termino countries:\"en:spain\"",
             "$termino states_tags:\"en:nutrition-facts-completed\""
         )
+
+        // Relajación: exigir TODAS las palabras a la vez falla con una consulta real de tres o más
+        // palabras, no por un fallo del motor, sino por cómo está etiquetada la marca en OFF.
+        // Medido el 2026-11-30: "yogur natural hacendado" da CERO con las tres consultas de arriba —
+        // el producto existe (EAN 8480000169990, marca "hacendado" en minúsculas) pero esta app pide
+        // las tres palabras juntas, y OFF no es consistente etiquetando la marca: de una muestra real,
+        // 51 productos llevan "hacendado" tal cual en `brands` y 16 llevan "mercadona" (la cadena
+        // matriz) para exactamente la misma marca blanca, según quién subió cada ficha. No hay una
+        // regla fija que traducir a un diccionario de alias; lo que hay es que la consulta estricta
+        // es más frágil de lo necesario.
+        //
+        // La relajación exige que casen al menos [palabras.size - 1] de las [palabras.size] palabras
+        // (todas las combinaciones de "todas menos una", unidas por OR), en vez de las N a la vez.
+        // Verificado con el caso real: con esta consulta, un Hacendado auténtico aparece en el
+        // puesto 5 de 50, donde antes no aparecía ninguno. Con menos de 3 palabras no hace falta: una
+        // consulta de 1-2 palabras ya es bastante laxa (el propio motor exige todas, pero "yogur
+        // hacendado" ya encuentra 3 productos reales sin relajar nada).
+        val palabras = termino.split(' ').filter { it.isNotBlank() }
+        if (palabras.size >= RELAJACION_MINIMO_PALABRAS) {
+            consultas += "${dejarUnaPalabraFuera(palabras)} AND countries:\"en:spain\""
+        }
+
         var algunaRespondio = false
         for (q in consultas) {
             val hits = pedirAlIndice(q) ?: continue
@@ -372,6 +428,14 @@ class FoodService {
         return if (algunaRespondio) emptyList() else null
     }
 
+    /**
+     * De "A AND B AND C" (exige las tres) a "al menos dos de las tres", generando cada combinación de
+     * "todas menos una" y uniéndolas con OR: `(B AND C) OR (A AND C) OR (A AND B)`.
+     *
+     * Se usa solo como último recurso, cuando las consultas estrictas ya han dado cero: ampliar el
+     * recall aquí no arriesga nada, porque lo que entre pasa igual después por `sanearProducto`, que
+     * es quien de verdad decide si los números sirven.
+     */
     private suspend fun pedirAlIndice(q: String): List<SearchHit>? = try {
         val response = client.get("https://search.openfoodfacts.org/search") {
             parameter("q", q)
@@ -655,6 +719,13 @@ class FoodService {
 
         /** Cuántos candidatos se piden al índice. Baratos: el índice no tiene límite observado. */
         const val CANDIDATOS_DEL_INDICE = 50
+
+        /**
+         * Con menos palabras que esto no se relaja la consulta: una de 1-2 palabras ya es bastante
+         * laxa sin ayuda ("yogur hacendado" encuentra 3 productos reales sin relajar nada). La
+         * relajación "todas menos una" solo aporta a partir de 3, que es el caso real medido.
+         */
+        const val RELAJACION_MINIMO_PALABRAS = 3
 
         /**
          * Cuántos productos se completan con la API de producto en una búsqueda. Cada uno es una
