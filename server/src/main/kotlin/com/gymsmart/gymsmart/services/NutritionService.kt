@@ -89,6 +89,44 @@ class NutritionService(private val turso: TursoService) {
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """.trimIndent())
+
+        // Alimentos propios: la salida de emergencia para lo que ninguna de las tres capas tiene
+        // (Open Food Facts, los genéricos de la USDA, las cadenas de restauración). Hasta ahora no
+        // existía ninguna forma de registrar un producto que el escáner no encontrara: era un
+        // callejón sin salida con un snackbar de "producto no encontrado" y nada más.
+        //
+        // Misma forma que `food_favorites` (nombre y macros por 100 g), pero en su propia tabla y
+        // no reutilizando esa: un favorito hoy es un alias de un producto que SÍ existe en otra
+        // parte, mientras que un alimento propio ES la fuente del dato, y confundir las dos cosas
+        // haría que borrar un favorito borrara el único sitio donde viven esos números.
+        turso.execute("""
+            CREATE TABLE IF NOT EXISTS custom_foods (
+                id               TEXT PRIMARY KEY,
+                user_id          TEXT NOT NULL,
+                name             TEXT NOT NULL,
+                kcal_per_100     REAL NOT NULL,
+                proteins_per_100 REAL NOT NULL,
+                carbs_per_100    REAL NOT NULL,
+                fat_per_100      REAL NOT NULL,
+                -- El código de barras que se escaneó cuando no se encontró nada, si fue por ahí
+                -- como se llegó a crear el alimento. NULL si se creó desde la búsqueda sin haber
+                -- escaneado. Con él, la próxima vez que se escanee el mismo producto se reconoce
+                -- solo, sin que la persona tenga que buscarlo ni volver a teclear nada.
+                barcode          TEXT,
+                created_at       INTEGER NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+        """.trimIndent())
+        // Un mismo código de barras no puede dar dos alimentos distintos PARA EL MISMO USUARIO: si
+        // ya lo creó una vez, la segunda vez tiene que encontrarlo, no duplicarlo. Entre usuarios
+        // distintos sí puede repetirse (dos personas comprando el mismo producto de Alcampo, cada
+        // una con su propia fila), por eso el índice es sobre el par y no sobre el código a secas.
+        runCatching {
+            turso.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_custom_foods_user_barcode " +
+                    "ON custom_foods(user_id, barcode) WHERE barcode IS NOT NULL"
+            )
+        }
     }
 
     suspend fun getCollections(userId: String): FoodCollections {
@@ -293,5 +331,80 @@ class NutritionService(private val turso: TursoService) {
             listOf(userId, name)
         )
         return turso.extractRows(result).isNotEmpty()
+    }
+
+    // ── Alimentos propios ───────────────────────────────────────────────────
+
+    /**
+     * Crea un alimento propio, o lo actualiza si ya existe uno con el mismo [barcode] para este
+     * usuario.
+     *
+     * El "o actualiza" importa: sin él, escanear dos veces el mismo producto de verdad (porque la
+     * primera vez la persona se equivocó al teclear un macro) crearía una segunda fila con el mismo
+     * código de barras en vez de corregir la primera, y el índice único lo rechazaría con un error
+     * que no dice nada útil.
+     */
+    suspend fun saveCustomFood(
+        userId: String, name: String, kcalPer100: Double, proteinsPer100: Double,
+        carbsPer100: Double, fatPer100: Double, barcode: String?
+    ): String {
+        val existente = barcode?.let {
+            turso.extractRows(
+                turso.execute(
+                    "SELECT id FROM custom_foods WHERE user_id = ? AND barcode = ?",
+                    listOf(userId, it)
+                )
+            ).firstOrNull()?.firstOrNull()
+        }
+        val id = existente ?: UUID.randomUUID().toString()
+        if (existente != null) {
+            turso.execute(
+                "UPDATE custom_foods SET name = ?, kcal_per_100 = ?, proteins_per_100 = ?, " +
+                    "carbs_per_100 = ?, fat_per_100 = ? WHERE id = ?",
+                listOf(name, kcalPer100.toString(), proteinsPer100.toString(),
+                    carbsPer100.toString(), fatPer100.toString(), id)
+            )
+        } else {
+            // Turso no admite NULL como argumento, así que un barcode ausente no se manda como
+            // valor: se omite la columna entera, igual que `goal_changed_at` en ProfileService.
+            val columnaBarcode = if (barcode != null) ", barcode" else ""
+            val valorBarcode = if (barcode != null) ", ?" else ""
+            val argBarcode = listOfNotNull(barcode)
+            turso.execute(
+                "INSERT INTO custom_foods (id, user_id, name, kcal_per_100, proteins_per_100, " +
+                    "carbs_per_100, fat_per_100$columnaBarcode, created_at) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?$valorBarcode, ?)",
+                listOf(id, userId, name, kcalPer100.toString(), proteinsPer100.toString(),
+                    carbsPer100.toString(), fatPer100.toString()) + argBarcode +
+                    listOf(System.currentTimeMillis().toString())
+            )
+        }
+        return id
+    }
+
+    suspend fun getCustomFoods(userId: String): List<List<String?>> {
+        val result = turso.execute(
+            "SELECT name, kcal_per_100, proteins_per_100, carbs_per_100, fat_per_100, barcode " +
+                "FROM custom_foods WHERE user_id = ? ORDER BY created_at DESC",
+            listOf(userId)
+        )
+        return turso.extractRows(result)
+    }
+
+    /** El alimento propio que se creó a partir de este código de barras, si existe. */
+    suspend fun findCustomFoodByBarcode(userId: String, barcode: String): List<String?>? {
+        val result = turso.execute(
+            "SELECT name, kcal_per_100, proteins_per_100, carbs_per_100, fat_per_100, barcode " +
+                "FROM custom_foods WHERE user_id = ? AND barcode = ?",
+            listOf(userId, barcode)
+        )
+        return turso.extractRows(result).firstOrNull()
+    }
+
+    suspend fun deleteCustomFood(userId: String, name: String) {
+        turso.execute(
+            "DELETE FROM custom_foods WHERE user_id = ? AND name = ?",
+            listOf(userId, name)
+        )
     }
 }

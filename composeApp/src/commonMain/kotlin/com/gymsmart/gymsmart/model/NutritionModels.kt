@@ -41,6 +41,13 @@ data class Product(
 }
 
 /**
+ * Etiqueta que se muestra donde un producto de marca muestra su marca, para los alimentos que ha
+ * creado la propia persona. Mismo papel que [com.gymsmart.gymsmart.nutrition.GENERIC_BRAND] para los
+ * genéricos de la USDA: una forma más de distinguir de un vistazo de dónde sale el dato.
+ */
+const val CUSTOM_FOOD_BRAND = "Tuyo"
+
+/**
  * kcal por 100 g (o por 100 ml) a usar para esta entrada. `energy-kcal_100g` es el campo estándar de
  * Open Food Facts para esto; `energy-kcal` (sin sufijo) NO está garantizado a ser por 100 g (puede
  * ser por ración), así que no se usa como si lo fuera. Si falta `energy-kcal_100g` se estima desde

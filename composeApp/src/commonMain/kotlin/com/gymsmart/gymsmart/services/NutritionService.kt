@@ -7,6 +7,7 @@ import com.gymsmart.gymsmart.nutrition.findCookingYield
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.request.*
+import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.serialization.Serializable
 
@@ -163,6 +164,78 @@ class NutritionService(private val httpClient: HttpClient) {
                 )
             }
         } catch (e: Exception) { emptyList() }
+    }
+
+    // ── Alimentos propios ───────────────────────────────────────────────────
+
+    suspend fun getCustomFoods(): List<Product> {
+        return try {
+            val response = httpClient.get("${AppConfig.BASE_URL}/nutrition/custom-foods")
+            val rows = response.body<List<Map<String, String>>>()
+            rows.map { row ->
+                Product(
+                    product_name = row["name"],
+                    brands = CUSTOM_FOOD_BRAND,
+                    nutriments = Nutriments(
+                        energy_kcal_100g = row["kcalPer100"]?.toDoubleOrNull(),
+                        proteins_100g = row["proteinsPer100"]?.toDoubleOrNull(),
+                        carbohydrates_100g = row["carbsPer100"]?.toDoubleOrNull(),
+                        fat_100g = row["fatPer100"]?.toDoubleOrNull()
+                    )
+                )
+            }
+        } catch (e: Exception) { emptyList() }
+    }
+
+    /** El alimento propio ligado a este código de barras, o `null` si no se ha creado ninguno. */
+    suspend fun findCustomFoodByBarcode(barcode: String): Product? {
+        return try {
+            val response = httpClient.get("${AppConfig.BASE_URL}/nutrition/custom-foods/barcode/$barcode")
+            if (!response.status.isSuccess()) return null
+            val row = response.body<Map<String, String>>()
+            Product(
+                product_name = row["name"],
+                brands = CUSTOM_FOOD_BRAND,
+                nutriments = Nutriments(
+                    energy_kcal_100g = row["kcalPer100"]?.toDoubleOrNull(),
+                    proteins_100g = row["proteinsPer100"]?.toDoubleOrNull(),
+                    carbohydrates_100g = row["carbsPer100"]?.toDoubleOrNull(),
+                    fat_100g = row["fatPer100"]?.toDoubleOrNull()
+                )
+            )
+        } catch (e: Exception) { null }
+    }
+
+    /**
+     * Crea (o corrige, si ya existía uno con el mismo [barcode]) un alimento propio.
+     *
+     * Devuelve el mensaje de error del servidor si lo rechaza (datos fuera de rango, nombre
+     * demasiado largo), o `null` si se guardó bien. Un simple `Boolean` no bastaría: quien llama
+     * necesita poder decirle a la persona *por qué* no se guardó, no solo que no se guardó.
+     */
+    suspend fun saveCustomFood(
+        name: String, kcalPer100: Double, proteinsPer100: Double,
+        carbsPer100: Double, fatPer100: Double, barcode: String? = null
+    ): String? {
+        return try {
+            val response = httpClient.post("${AppConfig.BASE_URL}/nutrition/custom-foods") {
+                contentType(ContentType.Application.Json)
+                setBody(CustomFoodBody(name, kcalPer100, proteinsPer100, carbsPer100, fatPer100, barcode))
+            }
+            if (response.status == HttpStatusCode.Created) null
+            else response.bodyAsText().ifBlank { "No se pudo guardar el alimento" }
+        } catch (e: Exception) {
+            "Sin conexión: no se ha podido guardar"
+        }
+    }
+
+    suspend fun deleteCustomFood(name: String): Boolean {
+        return try {
+            val response = httpClient.delete(
+                "${AppConfig.BASE_URL}/nutrition/custom-foods/${name.encodeURLPath()}"
+            )
+            response.status.isSuccess()
+        } catch (e: Exception) { false }
     }
 
     suspend fun addFavorite(product: Product): Boolean {

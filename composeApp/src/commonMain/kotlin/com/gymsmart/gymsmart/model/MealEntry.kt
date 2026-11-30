@@ -123,3 +123,20 @@ data class FavoriteBody(
     val carbsPer100: Double,
     val fatPer100: Double
 )
+
+/**
+ * Lo que se manda al crear un alimento propio: la salida de emergencia para lo que ninguna de las
+ * tres capas de datos tiene (Open Food Facts, los genéricos, las cadenas de restauración).
+ *
+ * @param barcode el código escaneado, si fue así como se llegó a esta pantalla. Con él, la próxima
+ *   vez que se escanee el mismo producto se reconoce solo.
+ */
+@Serializable
+data class CustomFoodBody(
+    val name: String,
+    val kcalPer100: Double,
+    val proteinsPer100: Double,
+    val carbsPer100: Double,
+    val fatPer100: Double,
+    val barcode: String? = null
+)

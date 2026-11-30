@@ -109,6 +109,24 @@ data class FavoriteRequest(
 )
 
 /**
+ * Un alimento propio: lo que crea quien registra un producto que ninguna de las tres capas de datos
+ * tiene (Open Food Facts, los genéricos, las cadenas de restauración).
+ *
+ * @param barcode el código de barras escaneado, si fue así como se llegó a crearlo. `null` si se
+ *   creó desde la búsqueda. Con él, la próxima vez que se escanee el mismo producto se reconoce
+ *   solo, sin que la persona tenga que volver a teclear nada.
+ */
+@Serializable
+data class CustomFoodRequest(
+    val name: String,
+    val kcalPer100: Double,
+    val proteinsPer100: Double,
+    val carbsPer100: Double,
+    val fatPer100: Double,
+    val barcode: String? = null
+)
+
+/**
  * Colección de alimentos con su cantidad ya fijada (Tarea B del usuario), para añadirlos todos de
  * una vez a una comida en vez de buscarlos uno por uno. Reutiliza `MealEntry` para cada ítem: ya
  * tiene exactamente los campos que hacen falta para crear una comida real (nombre, gramos, kcal y

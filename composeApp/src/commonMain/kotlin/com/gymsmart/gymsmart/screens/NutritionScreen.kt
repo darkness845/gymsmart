@@ -45,11 +45,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.gymsmart.gymsmart.BarcodeScannerSheet
 import com.gymsmart.gymsmart.config.AppConfig
+import com.gymsmart.gymsmart.model.CUSTOM_FOOD_BRAND
 import com.gymsmart.gymsmart.model.FoodCollection
 import com.gymsmart.gymsmart.model.FoodCollections
 import com.gymsmart.gymsmart.model.FoodSearchResponse
 import com.gymsmart.gymsmart.model.MealEntry
 import com.gymsmart.gymsmart.model.nuevoClientId
+import com.gymsmart.gymsmart.validation.parseDecimal
 import com.gymsmart.gymsmart.model.NutritionTargets
 import com.gymsmart.gymsmart.model.Nutriments
 import com.gymsmart.gymsmart.model.Product
@@ -99,6 +101,20 @@ private sealed class SheetMode {
     data class Search(val meal: MealType) : SheetMode()
     data class Scanner(val meal: MealType) : SheetMode()
     data class PortionPicker(val meal: MealType, val product: Product, val existingEntry: MealEntry? = null) : SheetMode()
+    /**
+     * Crear un alimento propio: la salida de emergencia para lo que ninguna de las tres capas de
+     * datos tiene (Open Food Facts, los genéricos, las cadenas de restauración).
+     *
+     * @param barcode si se llegó aquí tras escanear un código que no se encontró, para que el
+     *   alimento quede ligado a él y la próxima vez se reconozca solo.
+     * @param prefillName si se llegó aquí desde una búsqueda sin resultados, lo que ya se había
+     *   escrito, para no obligar a teclearlo dos veces.
+     */
+    data class CreateCustomFood(
+        val meal: MealType,
+        val barcode: String? = null,
+        val prefillName: String = ""
+    ) : SheetMode()
     data class EditEntry(val meal: MealType, val entry: MealEntry) : SheetMode()
 
     // Colecciones (Tarea B): un grupo de alimentos con su cantidad ya fijada, para añadirlos todos de
@@ -297,6 +313,25 @@ private fun NutritionScreenContent(
                                     // se colaba hasta el selector de ración y se podía registrar a 0 kcal
                                     // (el caso típico es una botella de vino, que en OFF no tiene ni kcal
                                     // ni macros ni alcohol).
+                                    if (response.status.value == 404) {
+                                        // Antes de ofrecer "crear alimento", se mira si la persona ya
+                                        // lo creó la vez anterior: escanear el mismo producto dos veces
+                                        // tiene que reconocerlo solo, no volver a pedir que se teclee.
+                                        val propio = nutritionService.findCustomFoodByBarcode(code)
+                                        if (propio != null) {
+                                            sheetMode = SheetMode.PortionPicker(mode.meal, propio)
+                                            return@launch
+                                        }
+                                        val resultado = snackbarHostState.showSnackbar(
+                                            "Producto no encontrado",
+                                            actionLabel = "Crear alimento",
+                                            duration = SnackbarDuration.Long
+                                        )
+                                        if (resultado == SnackbarResult.ActionPerformed) {
+                                            sheetMode = SheetMode.CreateCustomFood(mode.meal, barcode = code)
+                                        }
+                                        return@launch
+                                    }
                                     snackbarHostState.showSnackbar(
                                         when (response.status.value) {
                                             422 -> "Este producto no tiene datos nutricionales utilizables en Open Food Facts"
@@ -322,6 +357,9 @@ private fun NutritionScreenContent(
                     state = foodSearchState,
                     onProductSelected = { product -> sheetMode = SheetMode.PortionPicker(mode.meal, product) },
                     onClose = ::closeSheet,
+                    onCreateCustomFood = { nombre ->
+                        sheetMode = SheetMode.CreateCustomFood(mode.meal, prefillName = nombre)
+                    },
                     collectionsTab = CollectionsTabConfig(
                         collections = collections,
                         onApply = { collection ->
@@ -371,6 +409,13 @@ private fun NutritionScreenContent(
                             ))
                         }
                     )
+                )
+                is SheetMode.CreateCustomFood -> CreateCustomFoodSheet(
+                    prefillName = mode.prefillName,
+                    barcode = mode.barcode,
+                    nutritionService = nutritionService,
+                    onCreated = { product -> sheetMode = SheetMode.PortionPicker(mode.meal, product) },
+                    onClose = ::closeSheet
                 )
                 is SheetMode.PortionPicker -> PortionPickerSheet(
                     mealLabel = mode.meal.label,
@@ -978,7 +1023,10 @@ private fun FoodSearchSheet(
     onClose: () -> Unit,
     // null = no mostrar la pestaña de colecciones. Se usa así cuando esta misma hoja se reutiliza
     // para buscar alimentos DENTRO de una colección (Tarea B): no tiene sentido anidar colecciones.
-    collectionsTab: CollectionsTabConfig? = null
+    collectionsTab: CollectionsTabConfig? = null,
+    // null = no ofrecer "crear alimento" (se usa así al buscar dentro de una colección, donde crear
+    // un alimento nuevo no encaja con el flujo). Recibe lo ya escrito, para no teclearlo dos veces.
+    onCreateCustomFood: ((String) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     var selectedTab by state::tab
@@ -988,6 +1036,10 @@ private fun FoodSearchSheet(
     var results   by state::results
     var history   by remember { mutableStateOf<List<Product>>(emptyList()) }
     var favorites by remember { mutableStateOf<List<Product>>(emptyList()) }
+    // Lo que ha creado la propia persona, para que se mezcle en la búsqueda igual que un producto
+    // de marca (se compite por nombre, sin empujón: a diferencia de una cadena, un alimento propio
+    // no tiene un catálogo fijo que priorizar, es un dato dinámico más).
+    var customFoods by remember { mutableStateOf<List<Product>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg  by remember { mutableStateOf<String?>(null) }
     // Distinto de errorMsg: la búsqueda sí ha funcionado, pero solo con los alimentos genéricos
@@ -1013,10 +1065,15 @@ private fun FoodSearchSheet(
     // a una lista vacía — que es justo lo que hacía falta dentro de un restaurante con mala
     // cobertura, donde más se usa la capa de cadenas.
     val ordenar: (List<Product>) -> List<Product> = { deMarca ->
+        // Los alimentos propios entran en el mismo cajón que los productos de marca de Open Food
+        // Facts: compiten por lo que se parece el nombre a lo buscado, sin empujón. Tiene sentido
+        // porque, a diferencia de una cadena de restauración, un alimento propio no es un catálogo
+        // fijo que priorizar: es un dato dinámico más, como cualquier producto escaneado.
+        val todaLaMarca = deMarca + customFoods
         rankFoodResults(
             query = query,
             generics = matchingGenerics(query),
-            branded = deMarca.map { it.product_name to it },
+            branded = todaLaMarca.map { it.product_name to it },
             toGeneric = { g ->
                 // La primera medida casera del alimento viaja en los mismos campos que usa un
                 // producto de marca para su ración, así que el botón "1 unidad grande · 50 g" sale
@@ -1115,8 +1172,9 @@ private fun FoodSearchSheet(
     }
 
     LaunchedEffect(Unit) {
-        history   = nutritionService.getFoodHistory()
-        favorites = nutritionService.getFavorites()
+        history     = nutritionService.getFoodHistory()
+        favorites   = nutritionService.getFavorites()
+        customFoods = nutritionService.getCustomFoods()
     }
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
@@ -1199,12 +1257,24 @@ private fun FoodSearchSheet(
                 }
                 Spacer(Modifier.height(4.dp))
                 if (hasSearched && errorMsg == null && results.isEmpty()) {
-                    EmptySheetState(
-                        if (brandsDownMsg != null)
-                            "La base de alimentos de marca no está disponible, y \"$query\" no está " +
-                                "entre los alimentos genéricos. Vuelve a intentarlo en un rato."
-                        else "Sin resultados con datos nutricionales para \"$query\""
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        EmptySheetState(
+                            if (brandsDownMsg != null)
+                                "La base de alimentos de marca no está disponible, y \"$query\" no está " +
+                                    "entre los alimentos genéricos o de cadenas. Vuelve a intentarlo en un rato."
+                            else "Sin resultados con datos nutricionales para \"$query\""
+                        )
+                        // La salida de emergencia: si de verdad no está en ninguna de las tres
+                        // capas, que se pueda registrar igual tecleando sus datos una vez.
+                        onCreateCustomFood?.let { crear ->
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(onClick = { crear(query) }, shape = MaterialTheme.shapes.small) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Crear \"$query\" como alimento")
+                            }
+                        }
+                    }
                 } else {
                     ProductList(
                         products = results,
@@ -1539,6 +1609,170 @@ private fun ProductList(
     }
 }
 
+// ── Sheet: Crear alimento propio ──────────────────────────────────────────────
+
+/**
+ * Formulario para registrar un alimento que ninguna de las tres capas de datos tiene: ni Open Food
+ * Facts, ni los genéricos de la USDA, ni las cadenas de restauración.
+ *
+ * Pide los macros **por 100 g**, no por ración, porque es como viene impresa la etiqueta de
+ * cualquier producto envasado en España (el Reglamento (UE) 1169/2011 exige esa columna), así que
+ * la persona copia los números tal cual los tiene delante sin tener que calcular nada.
+ */
+@Composable
+private fun CreateCustomFoodSheet(
+    prefillName: String,
+    barcode: String?,
+    nutritionService: NutritionService,
+    onCreated: (Product) -> Unit,
+    onClose: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var name     by remember { mutableStateOf(prefillName) }
+    var kcal     by remember { mutableStateOf("") }
+    var proteins by remember { mutableStateOf("") }
+    var carbs    by remember { mutableStateOf("") }
+    var fat      by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var saving   by remember { mutableStateOf(false) }
+
+    // Los mismos topes de cordura que el servidor va a comprobar de todas formas (NutritionRoutes.kt,
+    // validateCustomFood): se repiten aquí para decir el error al momento, sin esperar la respuesta,
+    // y con un mensaje en español en vez del genérico que devuelve el servidor.
+    fun datosValidos(): String? {
+        if (name.isBlank()) return "Ponle un nombre al alimento"
+        val k = parseDecimal(kcal)
+        val p = parseDecimal(proteins) ?: 0.0
+        val c = parseDecimal(carbs) ?: 0.0
+        val g = parseDecimal(fat) ?: 0.0
+        if (k == null || !k.isFinite() || k < 0.0 || k > 902.0) return "Las kcal/100 g no son válidas"
+        if (p < 0.0 || p > 100.0 || c < 0.0 || c > 100.0 || g < 0.0 || g > 100.0)
+            return "Los gramos de un macro por 100 g no pueden superar 100"
+        return null
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        SheetHandle()
+        SheetHeader(
+            title = "Crear alimento",
+            subtitle = if (barcode != null)
+                "No lo hemos encontrado. Copia los datos de su etiqueta y lo recordaremos para " +
+                    "la próxima vez que lo escanees."
+            else "Copia los datos de la etiqueta: proteínas, hidratos y grasas por 100 g",
+            onClose = onClose
+        )
+        Spacer(Modifier.height(16.dp))
+
+        Text("Nombre", style = MaterialTheme.typography.labelMedium, color = Palette.current.textSecondary, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            value = name,
+            onValueChange = { if (it.length <= 120) name = it },
+            placeholder = { Text("p. ej. Ensalada de pasta Alcampo", color = Palette.current.textSecondary) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().height(58.dp),
+            shape = MaterialTheme.shapes.small,
+            colors = sheetFieldColors()
+        )
+        Spacer(Modifier.height(14.dp))
+
+        Text(
+            "Valores por 100 g",
+            style = MaterialTheme.typography.labelMedium,
+            color = Palette.current.textSecondary,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CustomFoodNumberField(kcal, { kcal = it }, "kcal", Modifier.weight(1f))
+            CustomFoodNumberField(proteins, { proteins = it }, "Proteína (g)", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CustomFoodNumberField(carbs, { carbs = it }, "Hidratos (g)", Modifier.weight(1f))
+            CustomFoodNumberField(fat, { fat = it }, "Grasas (g)", Modifier.weight(1f))
+        }
+
+        errorMsg?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, color = Palette.current.danger, style = MaterialTheme.typography.bodySmall)
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = {
+                val problema = datosValidos()
+                if (problema != null) { errorMsg = problema; return@Button }
+                errorMsg = null
+                saving = true
+                scope.launch {
+                    val kcalV = parseDecimal(kcal)!!
+                    val proteinsV = parseDecimal(proteins) ?: 0.0
+                    val carbsV = parseDecimal(carbs) ?: 0.0
+                    val fatV = parseDecimal(fat) ?: 0.0
+                    val error = nutritionService.saveCustomFood(
+                        name.trim(), kcalV, proteinsV, carbsV, fatV, barcode
+                    )
+                    saving = false
+                    if (error != null) {
+                        errorMsg = error
+                    } else {
+                        onCreated(
+                            Product(
+                                product_name = name.trim(),
+                                brands = CUSTOM_FOOD_BRAND,
+                                nutriments = Nutriments(
+                                    energy_kcal_100g = kcalV,
+                                    proteins_100g = proteinsV,
+                                    carbohydrates_100g = carbsV,
+                                    fat_100g = fatV
+                                )
+                            )
+                        )
+                    }
+                }
+            },
+            enabled = !saving,
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.small,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Palette.current.hero,
+                contentColor = Palette.current.onHero,
+                disabledContainerColor = Palette.current.border
+            ),
+            contentPadding = PaddingValues(vertical = 14.dp)
+        ) {
+            Text(if (saving) "Guardando…" else "Guardar y registrar")
+        }
+    }
+}
+
+@Composable
+private fun CustomFoodNumberField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier) {
+    Column(modifier = modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Palette.current.textSecondary)
+        Spacer(Modifier.height(4.dp))
+        OutlinedTextField(
+            value = value,
+            // Coma o punto, como se escribe en España: parseDecimal acepta las dos al guardar, pero
+            // aquí hay que dejar pasar ambas mientras se teclea.
+            onValueChange = { if (it.length <= 7 && it.all { c -> c.isDigit() || c == ',' || c == '.' }) onValueChange(it) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = MaterialTheme.shapes.small,
+            colors = sheetFieldColors(),
+            textStyle = LocalTextStyle.current.copy(color = Palette.current.textPrimary, fontWeight = FontWeight.Bold)
+        )
+    }
+}
+
 // ── Sheet: Selector de porción ────────────────────────────────────────────────
 
 /**
@@ -1570,12 +1804,29 @@ private fun PortionPickerSheet(
         ?.takeIf { it.isFinite() && it >= 1.0 && it <= 1500.0 }
         ?.roundToInt()
 
+    // Un alimento propio no tiene base cruda que convertir: lo que se tecleó son los macros de lo
+    // que la persona pesó y comió tal cual, cocinado o no, nunca "el ingrediente seco antes de
+    // cocinarlo" (no hay ninguna etiqueta de fábrica detrás que lo garantice, al contrario que un
+    // producto de Open Food Facts). Sin esta guarda, `findCookingYield` decide SOLO por el nombre: un
+    // "Macarrones con queso" casero tecleado a 270 kcal/100 g (real, ya cocinado) cae dentro de la
+    // ventana de "verosímil en seco" de la pasta (250-400 kcal/100 g) y looksAlreadyCooked no lo
+    // atrapa, así que el selector se abre ya en "Cocinado" y divide esos 270 kcal/100 g reales hasta
+    // 114,9 — un −57 % silencioso, guardado en la comida registrada, que se repetiría cada vez que se
+    // reutilizara ese alimento. Hallado por una auditoría el 2026-11-30 (doc/08 §CRU-3).
+    //
+    // Es la misma razón por la que un producto de cadena de restaurante tampoco admite conversión
+    // (RestaurantFoods.kt), solo que ahí el catálogo es fijo y se puede comprobar por nombre; un
+    // alimento propio es un dato dinámico por usuario, así que aquí se reconoce por su marca, que es
+    // justo el dato que SÍ viaja intacto desde que se crea o se elige en la búsqueda hasta aquí.
+    val esAlimentoPropio = product.brands == CUSTOM_FOOD_BRAND
+
     // Factor crudo→cocinado. Primero se intenta reconocer el alimento por su nombre; si no se
     // reconoce, el usuario puede elegirlo a mano, que es justo el dato que faltaba. Lo elegido a mano
     // manda sobre lo automático.
-    val autoYield = remember(product.product_name) { findCookingYield(product.product_name) }
+    val autoYield = if (esAlimentoPropio) null
+        else remember(product.product_name) { findCookingYield(product.product_name) }
     // El id guardado manda sobre el nombre al reabrir una comida ya registrada.
-    val pickedYield = cookingYieldById(initialYieldId) ?: autoYield
+    val pickedYield = if (esAlimentoPropio) null else cookingYieldById(initialYieldId) ?: autoYield
 
     // Suelo de cordura sobre las kcal del propio producto. Atrapa lo que el nombre no atrapa: un
     // "Arroz basmati" de 158 kcal/100 g es un vasito ya cocido, no arroz en seco. Se aplica también
@@ -1585,7 +1836,8 @@ private fun PortionPickerSheet(
     val cookingYield = if (looksCooked) null else pickedYield
 
     // Si el nombre delata que el producto ya viene cocinado o es un preparado, tampoco se ofrece nada.
-    val excludedByName = remember(product.product_name) { isExcludedFromCooking(product.product_name) }
+    val excludedByName = esAlimentoPropio ||
+        remember(product.product_name) { isExcludedFromCooking(product.product_name) }
     val alreadyCooked = excludedByName || looksCooked
 
     var basis by remember(product.product_name) {

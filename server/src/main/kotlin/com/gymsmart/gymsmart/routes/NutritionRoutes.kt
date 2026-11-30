@@ -1,5 +1,6 @@
 package com.gymsmart.gymsmart.routes
 
+import com.gymsmart.gymsmart.model.CustomFoodRequest
 import com.gymsmart.gymsmart.model.FavoriteRequest
 import com.gymsmart.gymsmart.nutrition.cookingYieldById
 import com.gymsmart.gymsmart.model.FoodCollections
@@ -152,6 +153,75 @@ fun Route.nutritionRoutes(nutritionService: NutritionService) {
         call.respond(HttpStatusCode.OK, "Eliminado de favoritos")
     }
 
+    // ── Alimentos propios ────────────────────────────────────────────────────
+    //
+    // La salida de emergencia para lo que ninguna de las tres capas de datos tiene: un producto de
+    // marca blanca, un plato de casa, o cualquier cosa que el escáner no reconozca. Antes de esto no
+    // existía ninguna forma de registrarlo: era un callejón sin salida con un snackbar de "producto
+    // no encontrado" y nada más.
+
+    get("/nutrition/custom-foods") {
+        val session = call.sessions.get<UserSession>()
+            ?: return@get call.respond(HttpStatusCode.Unauthorized)
+        val rows = nutritionService.getCustomFoods(session.userId)
+        call.respond(rows.map { row ->
+            mapOf(
+                "name"           to (row[0] ?: ""),
+                "kcalPer100"     to (row[1] ?: "0"),
+                "proteinsPer100" to (row[2] ?: "0"),
+                "carbsPer100"    to (row[3] ?: "0"),
+                "fatPer100"      to (row[4] ?: "0"),
+                "barcode"        to (row.getOrNull(5) ?: "")
+            )
+        })
+    }
+
+    post("/nutrition/custom-foods") {
+        val session = call.sessions.get<UserSession>()
+            ?: return@post call.respond(HttpStatusCode.Unauthorized)
+        val req = call.receive<CustomFoodRequest>()
+
+        // Mismas reglas de cordura que una comida: un alimento propio con datos sin sentido rompería
+        // igual el cálculo de objetivos, y el nombre comparte el límite del servidor para que lo que
+        // se cree aquí siempre se pueda usar también como el nombre de una comida.
+        validateCustomFood(req)?.let { return@post call.respond(HttpStatusCode.BadRequest, it) }
+
+        nutritionService.saveCustomFood(
+            session.userId, req.name.trim(), req.kcalPer100, req.proteinsPer100,
+            req.carbsPer100, req.fatPer100, req.barcode
+        )
+        call.respond(HttpStatusCode.Created, "Alimento guardado")
+    }
+
+    delete("/nutrition/custom-foods/{name}") {
+        val session = call.sessions.get<UserSession>()
+            ?: return@delete call.respond(HttpStatusCode.Unauthorized)
+        val name = call.parameters["name"]
+            ?: return@delete call.respond(HttpStatusCode.BadRequest)
+        nutritionService.deleteCustomFood(session.userId, name)
+        call.respond(HttpStatusCode.OK, "Eliminado")
+    }
+
+    // Se consulta ANTES de ofrecer "crear alimento" al fallar un escaneo: si la persona ya creó este
+    // producto la vez anterior, lo que corresponde es encontrarlo, no volver a pedirle que lo teclee.
+    get("/nutrition/custom-foods/barcode/{code}") {
+        val session = call.sessions.get<UserSession>()
+            ?: return@get call.respond(HttpStatusCode.Unauthorized)
+        val code = call.parameters["code"]
+            ?: return@get call.respond(HttpStatusCode.BadRequest)
+        val fila = nutritionService.findCustomFoodByBarcode(session.userId, code)
+            ?: return@get call.respond(HttpStatusCode.NotFound)
+        call.respond(
+            mapOf(
+                "name"           to (fila[0] ?: ""),
+                "kcalPer100"     to (fila[1] ?: "0"),
+                "proteinsPer100" to (fila[2] ?: "0"),
+                "carbsPer100"    to (fila[3] ?: "0"),
+                "fatPer100"      to (fila[4] ?: "0")
+            )
+        )
+    }
+
     // ── Colecciones (Tarea B) ─────────────────────────────────────────────────
     get("/nutrition/collections") {
         val session = call.sessions.get<UserSession>()
@@ -216,6 +286,31 @@ private const val MAX_NAME_LENGTH = 120
  *
  * Devuelve el motivo del rechazo, o `null` si la comida es válida.
  */
+/**
+ * Mismas reglas de cordura que [validateMeal] para los cuatro valores por 100 g, porque un alimento
+ * propio con datos sin sentido rompería igual el cálculo de objetivos, y el nombre comparte
+ * [MAX_NAME_LENGTH] para que lo que se cree aquí siempre pueda después guardarse como el nombre de
+ * una comida.
+ */
+private fun validateCustomFood(req: CustomFoodRequest): String? {
+    if (req.name.isBlank()) return "El alimento necesita un nombre"
+    if (req.name.length > MAX_NAME_LENGTH) return "Nombre demasiado largo"
+
+    val porCien = listOf(
+        "Energía" to (req.kcalPer100 to MAX_KCAL_PER_100),
+        "Proteínas" to (req.proteinsPer100 to 100.0),
+        "Hidratos" to (req.carbsPer100 to 100.0),
+        "Grasas" to (req.fatPer100 to 100.0)
+    )
+    porCien.forEach { (etiqueta, par) ->
+        val (valor, maximo) = par
+        if (!valor.isFinite() || valor < 0.0 || valor > maximo) return "$etiqueta fuera de rango"
+    }
+    if (req.barcode != null && (req.barcode.isBlank() || req.barcode.length > 32))
+        return "Código de barras inválido"
+    return null
+}
+
 private fun validateMeal(req: MealEntryRequest): String? {
     if (req.name.isBlank()) return "La comida necesita un nombre"
     if (req.name.length > MAX_NAME_LENGTH) return "Nombre demasiado largo"
