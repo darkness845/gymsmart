@@ -6,7 +6,19 @@
 > [08-backlog-mejoras.md](08-backlog-mejoras.md) (cada hallazgo con su estado).
 > Este documento se actualiza cada vez que se termina algo, no solo al final de la sesión.
 
-**Última actualización**: 2026-11-30 (**CRU-3 cerrado antes de commitear**: un panel de auditoría
+**Última actualización**: 2026-11-30 (**productos de otro país colándose en la búsqueda de marca**,
+reportado por el usuario con captura real: buscar "McDonald's" devolvía productos rusos y
+estadounidenses por delante de los 83 McDonald's España curados. Causa: la tercera consulta de
+`buscarEnIndice` no lleva filtro de país a propósito (es el último recurso cuando las que sí filtran
+dan cero, que es siempre el caso para una cadena — no tiene productos con código de barras en
+España), y el campo que se pedía para filtrar luego (`countries_tags`) viene vacío en la práctica; el
+que sí lleva el dato real es `countries`. Arreglado: esa consulta concreta se filtra ahora por
+`countries` conteniendo España, estricto (nada pasa "por si acaso" sin el dato). Verificado contra la
+API real: de 451 resultados sin filtrar para "McDonald's", 0 son de España, así que ahora esa
+búsqueda devuelve directamente los 83 propios sin competencia. 3 tests nuevos. De paso, verificado que
+"hamburguesa" ya encuentra las 5 cadenas hoy (el arreglo de alias de ayer funciona). `BUILD
+SUCCESSFUL` en los cuatro targets con `--rerun-tasks`. Ver la sección inmediatamente siguiente).
+Antes: 2026-11-30 (**CRU-3 cerrado antes de commitear**: un panel de auditoría
 encontró, el mismo día, que un alimento propio podía dividirse por el factor cocido/crudo sin que el
 usuario tocara nada — un "Macarrones con queso" tecleado a 270 kcal/100 g reales se guardaba como
 114,9, un −57 % silencioso, porque "macarrones" coincide con la familia de la pasta y 270 cae dentro
@@ -33,6 +45,54 @@ sección inmediatamente siguiente). Antes: 2026-11-29 (**tercera capa de datos: 
 cadenas de comida rápida**, extraídos de fichas oficiales españolas, con exclusión de la conversión
 crudo/cocinado. Verde en los cuatro targets, ya commiteado). Antes:
 2026-11-28 (**fases 1 a 5 de la auditoría de alimentos implementadas**: 177 tests, verde en los cinco targets, sin commitear al remoto todavía. **El servidor hay que redesplegarlo en Render.** Ver la sección inmediatamente siguiente). Antes: 2026-11-27 (**segunda auditoría del día: comité de 5 paneles sobre el registro de alimentos y macros**). Antes: 2026-11-27 (auditoría del comité multidisciplinar sobre el cálculo de kcal — solo diagnóstico, nada implementado). Antes: 2026-11-27 (N3/W5 y limpieza del tema viejo + AUD-16, sin commitear).
+
+## 🟢 2026-11-30 — Productos de otro país en la búsqueda de marca
+
+El usuario reportó con una captura real: buscando "McDonald's" en el selector de alimentos salían
+productos en ruso ("Соус сырный McDonalds", "Салат Цезарь McDonalds"...) y en inglés de Estados
+Unidos, en vez de la carta española curada de 83 productos. Aprovechó para preguntar también si
+"hamburguesa" ya encontraba las cadenas (lo reportó como roto "ayer").
+
+**Diagnóstico, verificado contra la API real antes de tocar nada:**
+
+```
+McDonald's countries:"en:spain" states_tags:"en:nutrition-facts-completed"  →  0
+McDonald's countries:"en:spain"                                            →  0
+McDonald's states_tags:"en:nutrition-facts-completed"                      →  333-451
+```
+
+Las dos primeras dan cero porque, literalmente, no existe ningún McDonald's con código de barras en
+España — es la misma razón por la que se construyó `RestaurantFoods.kt` hace dos días. La tercera,
+que `buscarEnIndice` ya traía **sin filtro de país a propósito** (como último recurso), devuelve
+cientos de resultados de cualquier sitio. Y resultó ser peor de lo que parecía: medido con un test
+temporal, un resultado así ("McDonald's, Cheeseburger", de EE. UU.) puntúa **677** en el ranking del
+cliente, frente a **120** de un acierto por marca en `RestaurantFoods.kt` — la basura le gana siempre
+a lo curado.
+
+El primer intento de arreglarlo pidiendo `countries_tags` para filtrar falló: ese campo viene **vacío
+en el 100 % de una muestra de 30 productos reales**, incluidos los rusos y estadounidenses. El campo
+que sí trae el país de verdad es `countries` (sin el `_tags`), confirmado con los mismos productos:
+`countries: ['en:united-states']` para el "McChicken", por ejemplo.
+
+**Arreglo** (`FoodService.kt`): se pide el campo `countries` al índice, y la consulta sin filtro de
+país se cribas después a mano, exigiendo que `countries` contenga España — estricto, nada pasa sin
+ese dato por si acaso, porque ese es exactamente el hueco por el que colaba todo lo demás. Verificado
+contra la API real: con el filtro, "McDonald's" pasa de 451 resultados a **0**, dejando vía libre a
+los 83 productos propios sin que nada compita con ellos.
+
+**De paso, verificado (no solo asumido) que "hamburguesa" ya funciona hoy**: `matchingRestaurantFoods
+("hamburguesa")` devuelve 100 resultados de las 5 cadenas (Burger King, Five Guys, KFC, McDonald's,
+Taco Bell). El arreglo de alias de ayer (`ALIAS_POR_TIPO`) está en el código y funciona; si el
+usuario lo sigue viendo roto es porque el móvil tiene instalada una build anterior a ese commit, no
+porque el código esté mal.
+
+**No se ha tocado el peso relativo 120 vs. 677** del ranking del cliente: con el arreglo de país, el
+caso que lo hacía visible (un McDonald's/KFC/BK con 0 resultados de marca reales) deja de competir, así
+que no hay evidencia de que siga haciendo falta. Si apareciera un caso real donde SÍ hay un producto
+de marca español genuino de una cadena compitiendo con las entradas propias de `RestaurantFoods.kt`,
+ahí sí convendría revisar ese peso.
+
+3 tests nuevos (`esDeEspana`). `BUILD SUCCESSFUL` en los cuatro targets con `--rerun-tasks`.
 
 ## 🟢 2026-11-30 — CRU-3: un alimento propio se dividía por el factor cocido/crudo
 
