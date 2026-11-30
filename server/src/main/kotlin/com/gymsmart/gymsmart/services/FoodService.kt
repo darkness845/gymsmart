@@ -147,7 +147,15 @@ data class SearchHit(
     val completeness: Double? = null,
     val unique_scans_n: Int? = null,
     val data_quality_errors_tags: List<String>? = null,
-    val image_url: String? = null
+    val image_url: String? = null,
+    /**
+     * País(es) del producto, tal como los devuelve el índice. **OJO**: es `countries`, no
+     * `countries_tags` — ese otro campo existe en el esquema pero viene vacío en la práctica
+     * (comprobado el 2026-11-30 sobre una muestra real: 30 de 30 productos lo traían vacío, aunque
+     * `countries` sí llevaba el valor correcto). Sirve para filtrar a mano los resultados de
+     * [buscarEnIndice] que no llevan el país en la propia consulta.
+     */
+    val countries: List<String>? = null
 )
 
 @Serializable
@@ -283,6 +291,18 @@ internal fun dejarUnaPalabraFuera(palabras: List<String>): String =
         "(" + palabras.filterIndexed { j, _ -> j != i }.joinToString(" AND ") + ")"
     }
 
+/**
+ * true si el hit trae España entre sus países. Deliberadamente estricto: no se deja pasar un
+ * producto sin ese dato "por si acaso", porque es exactamente el hueco por el que entraban los
+ * productos rusos y estadounidenses al buscar "McDonald's" — ninguno traía `countries_tags` (ese
+ * campo viene vacío en la práctica, comprobado sobre una muestra real), pero todos sí traían
+ * `countries` con su país real.
+ *
+ * Fuera de la clase, como `sanearProducto` y `repartoDePagina`, para poder probarla sin red.
+ */
+internal fun esDeEspana(hit: SearchHit): Boolean =
+    hit.countries.orEmpty().any { it.equals("en:spain", ignoreCase = true) }
+
 internal fun sanearProducto(p: Product, errores: List<String>? = null): Product? {
     val n = p.nutriments ?: return null
     val kcal = n.energy_kcal_100g ?: return null
@@ -392,10 +412,17 @@ class FoodService {
         val termino = escaparLucene(query)
         if (termino.isBlank()) return emptyList()
 
+        // La tercera consulta no lleva filtro de país, y eso tiene un coste real medido: buscar
+        // "McDonald's" da 0 con las dos de arriba (no existe, literalmente, ningún McDonald's con
+        // código de barras en España) y esta tercera devuelve 451 resultados de cualquier país —
+        // hamburguesas rusas, estadounidenses, lo que sea. Esta app es de productos españoles, así
+        // que su resultado se filtra después a mano por el país real (ver `esDeEspana`, abajo), no se
+        // usa tal cual.
+        val sinFiltroDePais = "$termino states_tags:\"en:nutrition-facts-completed\""
         val consultas = mutableListOf(
             "$termino countries:\"en:spain\" states_tags:\"en:nutrition-facts-completed\"",
             "$termino countries:\"en:spain\"",
-            "$termino states_tags:\"en:nutrition-facts-completed\""
+            sinFiltroDePais
         )
 
         // Relajación: exigir TODAS las palabras a la vez falla con una consulta real de tres o más
@@ -421,8 +448,13 @@ class FoodService {
 
         var algunaRespondio = false
         for (q in consultas) {
-            val hits = pedirAlIndice(q) ?: continue
+            var hits = pedirAlIndice(q) ?: continue
             algunaRespondio = true
+            // Solo la consulta sin filtro de país necesita este cribado: las demás ya le piden a
+            // OFF que filtre por España, y se ha comprobado que ese filtro sí funciona (es donde
+            // salió el yogur real de Hacendado en la relajación de arriba). Esta es la única que deja
+            // pasar cualquier país tal cual.
+            if (q == sinFiltroDePais) hits = hits.filter { esDeEspana(it) }
             if (hits.isNotEmpty()) return hits
         }
         return if (algunaRespondio) emptyList() else null
@@ -444,7 +476,7 @@ class FoodService {
                 "fields",
                 "code,product_name,product_name_es,brands,nutriments,nutrition_data_per," +
                     "serving_size,serving_quantity,completeness,unique_scans_n," +
-                    "data_quality_errors_tags,image_url"
+                    "data_quality_errors_tags,image_url,countries"
             )
         }
         if (response.status.value != 200) {

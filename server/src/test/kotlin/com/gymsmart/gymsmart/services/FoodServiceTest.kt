@@ -278,4 +278,35 @@ class FoodServiceTest {
         // práctica (RELAJACION_MINIMO_PALABRAS exige al menos 3), pero la función no debe reventar.
         assertEquals("()", dejarUnaPalabraFuera(listOf("hacendado")))
     }
+
+    // ── Filtro de país en la consulta sin countries:"en:spain" ─────────────────
+    //
+    // Medido el 2026-11-30 contra la API real: buscar "McDonald's" da 0 en las dos consultas que
+    // filtran por España (no existe, literalmente, ningún McDonald's con código de barras en
+    // España), y la tercera, sin filtro de país, devolvía 451 resultados de cualquier sitio —
+    // hamburguesas rusas, estadounidenses — que acababan ganándole el puesto a los 83 productos
+    // reales de McDonald's España de RestaurantFoods.kt, porque un resultado de marca con el nombre
+    // exacto puntúa más alto en el ranking que un simple acierto de marca en la tabla propia.
+
+    private fun hit(countries: List<String>?) = SearchHit(code = "1", countries = countries)
+
+    @Test
+    fun un_producto_de_espana_pasa_el_filtro() {
+        assertTrue(esDeEspana(hit(listOf("en:spain"))))
+        assertTrue(esDeEspana(hit(listOf("en:france", "en:spain"))), "España en cualquier posición de la lista")
+    }
+
+    @Test
+    fun un_producto_de_otro_pais_no_pasa() {
+        assertFalse(esDeEspana(hit(listOf("en:united-states"))))
+        assertFalse(esDeEspana(hit(listOf("en:russia"))))
+    }
+
+    @Test
+    fun sin_dato_de_pais_no_pasa_por_si_acaso() {
+        // Deliberadamente estricto: no se deja pasar "por si acaso". Es exactamente el hueco por el
+        // que colaban los productos rusos y estadounidenses, que tampoco traían countries_tags.
+        assertFalse(esDeEspana(hit(null)))
+        assertFalse(esDeEspana(hit(emptyList())))
+    }
 }
