@@ -75,7 +75,15 @@ data class MealEntryRequest(
      *
      * Es null en las apps ya instaladas, que no lo mandan; esas conservan el comportamiento anterior.
      */
-    val clientId: String? = null
+    val clientId: String? = null,
+    /**
+     * Orden a mano dentro del día: arrastrar para reordenar dentro de una misma comida, o para mover
+     * una comida de un tipo a otro (p. ej. de Desayuno a Cena, cambiando también [mealType]).
+     *
+     * Null significa "no tocar el orden" en una edición que no es un arrastre (editar gramos, por
+     * ejemplo): así una actualización que no venga del drag no reordena nada por accidente.
+     */
+    val position: Double? = null
 )
 
 @Serializable
@@ -90,7 +98,9 @@ data class MealEntry(
     val basis: String? = null,
     val yieldId: String? = null,
     /** Ver [MealEntryRequest.yieldFactor]. */
-    val yieldFactor: Double? = null
+    val yieldFactor: Double? = null,
+    /** Ver [MealEntryRequest.position]. */
+    val position: Double? = null
 )
 
 @Serializable

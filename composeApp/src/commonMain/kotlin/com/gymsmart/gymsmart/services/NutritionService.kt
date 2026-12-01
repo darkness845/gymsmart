@@ -60,21 +60,37 @@ class NutritionService(private val httpClient: HttpClient) {
         } catch (e: Exception) { false }
     }
 
-    suspend fun updateMealRemote(entry: MealEntry, mealType: String, date: String): Boolean {
+    /**
+     * [position] solo se manda cuando la llamada viene de un arrastre (reordenar o cambiar de comida);
+     * en una edición normal (grams, macros...) se deja en null, que para el servidor significa "no
+     * tocar el orden" (ver MealEntryRequest.position).
+     */
+    suspend fun updateMealRemote(
+        entry: MealEntry,
+        mealType: String,
+        date: String,
+        position: Double? = null
+    ): Boolean {
         return try {
             val response = httpClient.put("${AppConfig.BASE_URL}/nutrition/update/${entry.id}") {
                 contentType(ContentType.Application.Json)
                 setBody(MealEntryRequest(
-                    entry.name,
-                    entry.grams,
-                    entry.kcalPer100,
-                    entry.proteinsPer100,
-                    entry.carbsPer100,
-                    entry.fatPer100,
-                    mealType,
-                    date,
-                    entry.basis,
-                    entry.yieldId
+                    name = entry.name,
+                    grams = entry.grams,
+                    kcalPer100 = entry.kcalPer100,
+                    proteinsPer100 = entry.proteinsPer100,
+                    carbsPer100 = entry.carbsPer100,
+                    fatPer100 = entry.fatPer100,
+                    mealType = mealType,
+                    date = date,
+                    basis = entry.basis,
+                    yieldId = entry.yieldId,
+                    yieldFactor = entry.yieldFactor,
+                    sourceKcalPer100 = entry.sourceKcalPer100,
+                    sourceProteinsPer100 = entry.sourceProteinsPer100,
+                    sourceCarbsPer100 = entry.sourceCarbsPer100,
+                    sourceFatPer100 = entry.sourceFatPer100,
+                    position = position
                 ))
             }
             response.status == HttpStatusCode.OK

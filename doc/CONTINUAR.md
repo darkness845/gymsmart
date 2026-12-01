@@ -6,7 +6,22 @@
 > [08-backlog-mejoras.md](08-backlog-mejoras.md) (cada hallazgo con su estado).
 > Este documento se actualiza cada vez que se termina algo, no solo al final de la sesión.
 
-**Última actualización**: 2026-12-01 (**editar un producto escaneado o buscado, y crear un alimento
+**Última actualización**: 2026-12-01 (**botones tapados por nombres largos, favorito al editar, y
+arrastrar para reordenar/cambiar de comida**: tres cosas sueltas que pidió el usuario con una captura
+de `EditEntrySheet`. (1) tres sitios donde el nombre del alimento no envolvía ni se recortaba y tapaba
+el botón de al lado — `EditEntrySheet`, el título de `PortionPickerSheet` y el `SheetHeader`
+compartido — arreglados con `weight(1f)` + `maxLines=2` + `TextOverflow.Ellipsis`. (2) el corazón de
+favorito que ya existía al **añadir** un alimento no existía al **editar** uno ya puesto en una
+comida — añadido a `EditEntrySheet`. (3) arrastrar: reordenar dentro de una comida, o mover una
+entrada de una comida a otra (p. ej. Desayuno → Cena), con una columna `position` nueva (REAL, por
+huecos de 1000.0) en `meals` y de paso arreglado un bug previo real — `updateMeal` ignoraba
+`meal_type` en silencio aunque el cliente ya lo mandaba. Pedido además investigar (sin implementar)
+dos cosas más: el bloqueo de crudo/cocido para un alimento propio que es una materia prima cruda de
+verdad, y si las kcal deberían autocalcularse a partir de los macros en vez de pedirse aparte — ver la
+sección inmediatamente siguiente para las dos investigaciones. `BUILD SUCCESSFUL` en los cuatro
+targets con `--rerun-tasks`. **El arrastre es lo más arriesgado de la sesión: no hay dispositivo para
+probar cómo se siente el gesto. Sin verificar en dispositivo. Sin commitear.**). Antes: 2026-12-01
+(**editar un producto escaneado o buscado, y crear un alimento
 propio siempre alcanzable**. Dos piezas: (1) el botón "Crear '...' como alimento" ya no depende de
 que la búsqueda dé cero resultados — ahora es el pie de la lista, siempre ahí, para cuando ninguno
 de los que salen es el que se busca. (2) Un botón "Editar" en el selector de ración, para un producto
@@ -60,6 +75,143 @@ sección inmediatamente siguiente). Antes: 2026-11-29 (**tercera capa de datos: 
 cadenas de comida rápida**, extraídos de fichas oficiales españolas, con exclusión de la conversión
 crudo/cocinado. Verde en los cuatro targets, ya commiteado). Antes:
 2026-11-28 (**fases 1 a 5 de la auditoría de alimentos implementadas**: 177 tests, verde en los cinco targets, sin commitear al remoto todavía. **El servidor hay que redesplegarlo en Render.** Ver la sección inmediatamente siguiente). Antes: 2026-11-27 (**segunda auditoría del día: comité de 5 paneles sobre el registro de alimentos y macros**). Antes: 2026-11-27 (auditoría del comité multidisciplinar sobre el cálculo de kcal — solo diagnóstico, nada implementado). Antes: 2026-11-27 (N3/W5 y limpieza del tema viejo + AUD-16, sin commitear).
+
+## 🟡 2026-12-01 — Botones tapados, favorito al editar, arrastrar para ordenar/mover comida
+
+El usuario mandó una captura de `EditEntrySheet` ("burger meat pollo hamburguesa" en "Editar porción
+en Desayuno") con el nombre largo tapando el botón de al lado, y pidió cinco cosas de golpe: las tres
+primeras "ahora, para actualizar la app en Render"; las otras dos, solo investigar.
+
+**1. Botones tapados por nombres largos.** `Row(Arrangement.SpaceBetween)` con una `Column` de texto
+sin `weight(1f)` deja que el texto largo se salga de su sitio y se monte sobre el botón vecino en vez
+de envolver o recortarse. Encontrados y arreglados tres sitios con el mismo defecto:
+- `EditEntrySheet` (`NutritionScreen.kt`): título con `weight(1f)` + `maxLines=2` +
+  `TextOverflow.Ellipsis`, y un `Spacer` antes de los botones.
+- Título de `PortionPickerSheet`: ya tenía `weight(1f)` de un arreglo anterior, pero le faltaba el
+  tope de líneas — añadido.
+- `SheetHeader` (compartido por `FoodSearchSheet` y `CreateCustomFoodSheet`): mismo arreglo, así que
+  cubre las dos hojas de un solo cambio.
+
+**2. Favorito al editar.** El corazón de favorito ya existía al **añadir** un alimento nuevo, pero no
+al **editar** uno que ya estaba puesto en una comida (pulsar sobre una entrada ya registrada). Añadido
+a `EditEntrySheet`: recibe `nutritionService` (nuevo parámetro), consulta `getFavorites()` al abrirse
+para saber si ese nombre ya es favorito, y un `IconButton` (❤️/🤍) que llama `addFavorite`/
+`removeFavorite` con un `Product` reconstruido a partir de los macros guardados en la propia `entry`.
+
+**3. Arrastrar: reordenar dentro de una comida, o mover a otra.** Lo pedido explícitamente: "si la
+pusiste en desayuno y cambiarla a cena, cogerla y arrastrarla", y dentro de la misma comida, para
+poder ver la lista en el orden que cada uno prefiera.
+
+Esquema nuevo — orden a mano, no por timestamp:
+- Columna `position REAL` nueva en `meals` (migración idempotente, como todas las de esta tabla).
+  Huecos de `1000.0` entre filas nuevas: insertar una fila arrastrada entre dos vecinas es la media de
+  sus dos posiciones, así que mover **una** fila nunca obliga a renumerar el resto de la comida.
+  `NULL` en lo registrado antes de esta columna — se sigue viendo por `created_at`, que es el orden
+  que ya tenía (las dos columnas son numéricas — `INTEGER`/`REAL` —, así que `COALESCE(position,
+  created_at)` las compara bien entre sí, no como texto).
+- `addMeal` calcula la posición de una fila nueva como `MAX(position) de esa comida ese día + 1000.0`
+  — al final, como hasta ahora.
+- `getUserMeals` ahora pide `position` y ordena por `COALESCE(position, created_at)`.
+- **Bug previo real, encontrado al investigar esto, no introducido ahora:** `updateMeal` ignoraba
+  `meal_type` en su `UPDATE`, aunque el cliente ya lo mandaba desde hace tiempo en
+  `MealEntryRequest.mealType` — cambiar de comida vía ese endpoint nunca pudo haber funcionado.
+  Arreglado: `meal_type = ?` se escribe siempre; `position = ?` solo cuando la llamada lo manda (el
+  arrastre lo manda, una edición normal de gramos no, y en el servidor "no mandarlo" significa "no
+  tocar el orden").
+- `position: Double? = null` añadido a los cuatro modelos (`MealEntry`/`MealEntryRequest`, servidor y
+  cliente — no hay modelo compartido entre módulos para esto) y al `SELECT`/respuesta de
+  `/nutrition/mine`.
+- `updateMealRemote` (cliente) gana un parámetro `position` opcional, y de paso se corrigió que ya
+  **no** mandaba `yieldFactor` ni los cuatro `source*Per100` en cada edición — un olvido previo
+  (llamaba al constructor posicional con solo 10 de los 16 argumentos) que habría borrado la
+  conversión cocido/crudo guardada de una entrada cada vez que se editase cualquier cosa suya, y que
+  un simple arrastre habría disparado en cada comida convertida.
+
+Interfaz, en `NutritionScreen.kt`:
+- Cada fila de alimento dentro de una comida tiene ahora un tirador (`Icons.Default.DragHandle`) al
+  final. **A propósito no se usa el mismo `Row` que ya tiene `clickable` para tocar y editar**: combinar
+  un gesto de arrastre largo con un `clickable` en el mismo trozo de pantalla es terreno conocido de
+  conflictos en Compose (quién "gana" la pulsación, uno u otro, no es predecible sin probarlo en un
+  dispositivo real). El tirador es su propio `pointerInput` con `detectDragGestures`, sin `clickable`
+  alrededor — así tocar la fila sigue abriendo "editar" y arrastrar el tirador sigue arrastrando, sin
+  que se puedan confundir entre sí.
+- Los límites de cada sección de comida y de cada fila se miden con `onGloballyPositioned` +
+  `boundsInWindow()` — coordenadas de ventana, que ya se actualizan solas al hacer scroll sin tener
+  que restarles nada a mano.
+- Mientras se arrastra: la fila original se queda en su sitio pero atenuada (`alpha 0.35`, no
+  desaparece — así el resto de la lista no "salta" de tamaño en mitad del gesto), una copia flotante
+  sigue al dedo con el nombre e icono del alimento, y la comida sobre la que está el dedo se resalta
+  con un borde (funciona también sobre una comida vacía, para poder arrastrar hacia ella).
+- Autoscroll cuando el dedo se acerca al borde superior/inferior de lo visible — necesario porque con
+  las cuatro comidas llenas, Cena puede quedar fuera de pantalla y sería imposible arrastrar hasta
+  ella sin esto.
+- Al soltar: se calcula la comida y el índice de destino a partir de la posición del dedo, se mueve
+  la entrada en el estado local (quitar de la lista de origen, insertar en la de destino en el índice
+  calculado) y se llama a `updateMealRemote` con la nueva `position` (y el nuevo `mealType` si cambió
+  de comida).
+
+**Esto es lo más arriesgado de toda la sesión.** No hay forma de probar en este entorno cómo se
+*siente* un gesto de arrastre — el timing del long-press, si el tirador es fácil de agarrar con el
+dedo real, si el autoscroll va a una velocidad razonable, si hay parpadeos al soltar. El código
+compila y la lógica (cálculo de posiciones, detección de comida/índice de destino) está razonada y es
+la misma que ya usa el servidor para encajar filas sin renumerar, pero la UI de arrastre en concreto
+**no está probada en ningún dispositivo** y es la primera cosa a revisar si algo no "se siente bien"
+al usarla de verdad.
+
+Sin tests de servidor nuevos (mismo motivo que siempre: `NutritionService` depende de Turso real, sin
+arnés de base de datos falsa en este proyecto). `BUILD SUCCESSFUL` en los cuatro targets con
+`--rerun-tasks`.
+
+**Sin verificar en dispositivo. Sin commitear.**
+
+### Investigación (sin implementar): crudo/cocido para alimentos propios, y kcal auto-calculada
+
+El usuario pidió investigar dos cosas más, explícitamente sin construirlas todavía.
+
+**4. El bloqueo de crudo/cocido en un alimento propio que SÍ es una materia prima cruda.** El usuario
+creó "Burger meat vacuno cerdo" (carne picada cruda real de Mercadona) como alimento propio y no
+puede marcarlo como "Cocinado" — protesta que es "inviable" bloquearlo siempre. Investigado (detalle
+completo en doc/08 §CRU-3, reabierto):
+- La exclusión total de alimentos propios (CRU-3, cerrada el 2026-11-30) sigue vigente y bloquea tanto
+  el reconocimiento automático por nombre como cualquier selección manual — pero la selección manual
+  **no existe para nadie**: `COOKING_YIELD_FAMILIES` (el catálogo pensado para elegir el alimento de
+  referencia a mano) sigue siendo código muerto, solo usado por su propio test. El KDoc de
+  `CookingYield.kt` lo presenta como si existiera una pantalla para eso; nunca se construyó.
+- Comprobado además que, aunque la exclusión no existiera, "Burger meat vacuno cerdo" **no
+  encontraría ninguna familia por nombre**: las keywords de `ternera_picada` son "carne picada",
+  "ternera picada", "vacuno picada", "picada vacuno", "picada mixta" — ninguna aparece en ese nombre.
+  El bloqueo real no es solo la exclusión de CRU-3, es que no hay ninguna vía para decirle a la app
+  "esto es carne picada" cuando el nombre no lo delata.
+- **Recomendación, no implementada:** no reabrir el reconocimiento automático por nombre en alimentos
+  propios (reabriría exactamente el modo de fallo de CRU-3 — un plato compuesto tecleado libremente
+  tiene muchas más formas de coincidir por casualidad con una keyword que un producto de catálogo de
+  OFF), pero sí construir por fin el selector manual y ofrecerlo también ahí. Afirmar uno mismo "esto
+  es carne cruda" es un dato distinto de que la app lo adivine por el nombre, y es justo lo que pedía
+  el usuario: "permitirlo siempre aunque se sepa que viene cocido o no, o hacer algo".
+
+**5. ¿Autocalcular las kcal a partir de proteína/hidratos/grasa, como pregunta si hace Fitia?**
+- **Sobre Fitia:** no se pudo confirmar con certeza. Sus páginas de ayuda públicas describen la
+  creación de una **receta** (componer un plato a partir de ingredientes ya conocidos, sumando su
+  nutrición) y dicen que ahí "la aplicación calculará los valores nutricionales exactos de dicha
+  receta" — pero eso es un mecanismo distinto (sumar ingredientes) del que pregunta el usuario
+  (derivar kcal de tres macros tecleados a mano para un alimento nuevo). Ninguna página documenta los
+  campos exactos del formulario de "alimento nuevo" suelto. No se pudo verificar en la propia app por
+  no tener acceso a ella.
+- **Sobre si conviene aquí:** esta app ya tiene la fórmula correcta para derivar kcal de macros —
+  `energiaAnexoXIV()` (`server/.../FoodService.kt`), usada hoy para rellenar la energía que falta en
+  productos de OFF. Pero esa fórmula necesita **fibra, polioles y alcohol**, no solo proteína/hidratos/
+  grasa: el Anexo XIV cobra la fibra a 2 kcal/g y los polioles a 2,4 en vez de 4, y `CreateCustomFoodSheet`
+  no pide ni fibra ni polioles. Autocalcular con el 4/4/9 simple (lo único posible con los campos que
+  hoy se piden) **subestimaría** sistemáticamente las kcal reales de cualquier alimento con fibra —
+  legumbres, pan, avena, fruta — porque le faltaría sumar sus 2 kcal/g, el mismo tipo de error que
+  `energiaAnexoXIV` existe precisamente para evitar en el otro lado de la app. Hoy el formulario pide
+  copiar el kcal impreso en la etiqueta (que el fabricante ya calculó con el Anexo XIV completo), lo
+  que es más exacto que cualquier fórmula que esta app pueda reconstruir con los cuatro campos que
+  tiene. **Recomendación, no implementada:** no sustituir el campo de kcal por un cálculo automático
+  que lo anule; como mucho, ofrecerlo como **sugerencia editable** mientras se teclean los macros
+  (mismo 4/4/9, sin fibra/polioles/alcohol por no pedirse), para alimentos sin etiqueta a mano —
+  dejando claro que es una estimación y no el número exacto, y sin tocar el valor si la persona ya
+  escribió uno.
 
 ## 🟡 2026-12-01 — Editar un producto (de marca o propio) y crear siempre alcanzable
 

@@ -5,15 +5,28 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import androidx.compose.material.icons.filled.DragHandle
 import kotlin.math.roundToInt
 import com.gymsmart.gymsmart.ui.icons.LineIcons
 import com.gymsmart.gymsmart.ui.formatThousands
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +46,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -86,6 +101,7 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.datetime.*
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
@@ -212,6 +228,106 @@ private fun NutritionScreenContent(
     var intentoColeccion by remember { mutableStateOf<String?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+
+    // ── Arrastrar para reordenar u mover de comida ───────────────────────────────
+    //
+    // Los límites de cada sección y de cada fila se miden en coordenadas de ventana
+    // (onGloballyPositioned + boundsInWindow), que ya vienen actualizadas solas al hacer scroll — no
+    // hay que restarles a mano el desplazamiento de la lista. El LazyColumn de fuera solo tiene un
+    // puñado de `item{}` (cabecera, avisos, presupuesto, y uno por cada tipo de comida): con las pocas
+    // comidas que registra un día no hay virtualización de verdad, así que las filas no se destruyen
+    // ni pierden sus límites mientras se arrastra.
+    data class DragState(val entry: MealEntry, val fromMeal: MealType, val pointerY: Float, val rowHeightPx: Float)
+    var dragState by remember { mutableStateOf<DragState?>(null) }
+    val mealBounds = remember { mutableStateMapOf<MealType, Rect>() }
+    val entryBounds = remember { mutableStateMapOf<String, Rect>() }
+    val mealListState = rememberLazyListState()
+    var viewportBounds by remember { mutableStateOf<Rect?>(null) }
+
+    fun mealAt(y: Float): MealType? {
+        mealBounds.entries.firstOrNull { y in it.value.top..it.value.bottom }?.let { return it.key }
+        val sorted = mealBounds.entries.sortedBy { it.value.top }
+        if (sorted.isEmpty()) return null
+        return when {
+            y < sorted.first().value.top -> sorted.first().key
+            y > sorted.last().value.bottom -> sorted.last().key
+            else -> sorted.minByOrNull { minOf(kotlin.math.abs(y - it.value.top), kotlin.math.abs(y - it.value.bottom)) }?.key
+        }
+    }
+
+    fun insertionIndex(toMeal: MealType, y: Float, excludeId: String): Int {
+        val visible = (meals[toMeal] ?: emptyList()).filter { it.id != excludeId }
+        for ((i, e) in visible.withIndex()) {
+            val b = entryBounds[e.id] ?: continue
+            if (y < (b.top + b.bottom) / 2f) return i
+        }
+        return visible.size
+    }
+
+    // Posición nueva por huecos: la media de las dos vecinas en el destino, igual que en el servidor
+    // (ver NutritionService.addMeal) — así una sola fila movida nunca obliga a renumerar el resto. Si
+    // una vecina es de antes de que existiera `position` (null), se usa su índice en la lista visible
+    // como sustituto: mantiene el mismo orden que ya se ve en pantalla.
+    fun effectivePosition(list: List<MealEntry>, index: Int): Double =
+        list.getOrNull(index)?.position ?: (index * 1000.0)
+
+    fun newPositionFor(toMeal: MealType, insertAt: Int, excludeId: String): Double {
+        val visible = (meals[toMeal] ?: emptyList()).filter { it.id != excludeId }
+        val prev = if (insertAt > 0) effectivePosition(visible, insertAt - 1) else null
+        val next = if (insertAt < visible.size) effectivePosition(visible, insertAt) else null
+        return when {
+            prev != null && next != null -> (prev + next) / 2.0
+            prev != null -> prev + 1000.0
+            next != null -> next - 1000.0
+            else -> 1000.0
+        }
+    }
+
+    fun commitDrag(entry: MealEntry, fromMeal: MealType, toMeal: MealType, insertAt: Int) {
+        val sourceList = meals[fromMeal] ?: return
+        val targetList = meals[toMeal] ?: return
+        val fromIndex = sourceList.indexOfFirst { it.id == entry.id }
+        if (fromIndex < 0) return
+        val newPosition = newPositionFor(toMeal, insertAt, entry.id)
+        val updatedEntry = entry.copy(position = newPosition)
+        sourceList.removeAt(fromIndex)
+        targetList.add(insertAt.coerceIn(0, targetList.size), updatedEntry)
+        scope.launch {
+            nutritionService.updateMealRemote(updatedEntry, toMeal.name, selectedDate.toString(), position = newPosition)
+        }
+    }
+
+    fun handleDragStart(entry: MealEntry, fromMeal: MealType, pointerY: Float, rowHeightPx: Float) {
+        dragState = DragState(entry, fromMeal, pointerY, rowHeightPx)
+    }
+    fun handleDragMove(deltaY: Float) {
+        dragState = dragState?.let { it.copy(pointerY = it.pointerY + deltaY) }
+    }
+    fun handleDragEnd() {
+        val ds = dragState ?: return
+        dragState = null
+        val toMeal = mealAt(ds.pointerY) ?: ds.fromMeal
+        val insertAt = insertionIndex(toMeal, ds.pointerY, ds.entry.id)
+        commitDrag(ds.entry, ds.fromMeal, toMeal, insertAt)
+    }
+
+    // Autoscroll mientras se arrastra cerca del borde superior/inferior de lo visible: sin esto, una
+    // comida fuera de la pantalla (por ejemplo Cena, con Desayuno/Almuerzo/Comida ya llenos) sería
+    // imposible de alcanzar arrastrando.
+    LaunchedEffect(dragState != null) {
+        while (dragState != null) {
+            val vb = viewportBounds
+            val y = dragState?.pointerY
+            if (vb != null && y != null) {
+                val edge = 90f
+                when {
+                    y < vb.top + edge -> mealListState.scrollBy(-14f)
+                    y > vb.bottom - edge -> mealListState.scrollBy(14f)
+                }
+            }
+            delay(16)
+        }
+    }
 
     // Vive a este nivel (no dentro de FoodSearchSheet) a propósito: el buscador se cierra y se vuelve
     // a abrir constantemente (entrar al selector de ración, volver atrás porque no era ese producto).
@@ -481,6 +597,7 @@ private fun NutritionScreenContent(
                 is SheetMode.EditEntry -> EditEntrySheet(
                     mealLabel = mode.meal.label,
                     entry = mode.entry,
+                    nutritionService = nutritionService,
                     onConfirm = { newGrams ->
                         scope.launch {
                             val updatedEntry = mode.entry.copy(grams = newGrams)
@@ -620,11 +737,17 @@ private fun NutritionScreenContent(
             }
         }
     ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .onGloballyPositioned { viewportBounds = it.boundsInWindow() }
+        ) {
         LazyColumn(
+            state = mealListState,
             modifier = Modifier
                 .fillMaxSize()
-                .background(Palette.current.background)
-                .padding(padding),
+                .background(Palette.current.background),
             contentPadding = PaddingValues(bottom = 32.dp)
         ) {
             item {
@@ -796,6 +919,8 @@ private fun NutritionScreenContent(
                     meal = meal,
                     entries = meals[meal] ?: emptyList(),
                     isLast = index == MealType.entries.lastIndex,
+                    isDropTarget = dragState?.let { mealAt(it.pointerY) == meal } ?: false,
+                    draggedEntryId = dragState?.entry?.id,
                     // Pulsar "Añadir" es una sesión de búsqueda nueva: se resetea a propósito. El
                     // "volver" desde el selector de ración (más abajo) NO resetea, para conservar lo
                     // que ya se había buscado.
@@ -806,9 +931,45 @@ private fun NutritionScreenContent(
                             else scope.launch { snackbarHostState.showSnackbar("Permiso de cámara denegado") }
                         }
                     },
-                    onEntryClick = { entry -> sheetMode = SheetMode.EditEntry(meal, entry) }
+                    onEntryClick = { entry -> sheetMode = SheetMode.EditEntry(meal, entry) },
+                    onSectionBoundsChanged = { bounds -> mealBounds[meal] = bounds },
+                    onEntryBoundsChanged = { id, bounds -> entryBounds[id] = bounds },
+                    onDragStart = { entry, pointerY, rowHeightPx -> handleDragStart(entry, meal, pointerY, rowHeightPx) },
+                    onDragMove = { delta -> handleDragMove(delta) },
+                    onDragEnd = { handleDragEnd() }
                 )
             }
+        }
+        dragState?.let { ds ->
+            val vb = viewportBounds
+            val offsetY = if (vb != null) (ds.pointerY - vb.top - ds.rowHeightPx / 2f) else 0f
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(0, offsetY.roundToInt()) }
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .zIndex(10f)
+                    .shadow(6.dp, RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Palette.current.surface)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(foodIconFor(ds.entry.name), fontSize = 18.sp, modifier = Modifier.width(26.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        ds.entry.name,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Palette.current.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
         }
     }
 }
@@ -942,14 +1103,32 @@ private fun MealTimelineItem(
     meal: MealType,
     entries: List<MealEntry>,
     isLast: Boolean,
+    // true cuando hay un arrastre en curso y el dedo está sobre esta comida: resalta el borde para
+    // que se note dónde caería al soltar, incluida una comida vacía (el "+ Añadir" punteado).
+    isDropTarget: Boolean = false,
+    // El id de la fila que se está arrastrando ahora mismo, si es una de las de esta comida: se
+    // atenúa en su sitio mientras el dedo lleva una copia flotante, en vez de desaparecer (eso haría
+    // que el resto de la lista "saltara" de tamaño en mitad del gesto).
+    draggedEntryId: String? = null,
     onAddClick: () -> Unit,
     onScanClick: (() -> Unit)? = null,
-    onEntryClick: (MealEntry) -> Unit
+    onEntryClick: (MealEntry) -> Unit,
+    onSectionBoundsChanged: (Rect) -> Unit = {},
+    onEntryBoundsChanged: (String, Rect) -> Unit = { _, _ -> },
+    onDragStart: (MealEntry, Float, Float) -> Unit = { _, _, _ -> },
+    onDragMove: (Float) -> Unit = {},
+    onDragEnd: () -> Unit = {}
 ) {
     val p = Palette.current
     val filled = entries.isNotEmpty()
     val dashColor = androidx.compose.ui.graphics.Color(0xFFCDBBAD)
-    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(IntrinsicSize.Min)) {
+    Row(
+        Modifier
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .onGloballyPositioned { onSectionBoundsChanged(it.boundsInWindow()) }
+    ) {
         // La línea: un círculo por comida (relleno si ya hay algo, punteado si no) unidos por un trazo.
         Column(Modifier.width(36.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
@@ -980,31 +1159,69 @@ private fun MealTimelineItem(
             if (filled) {
                 Column(
                     Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.surface)
-                        .border(1.dp, p.border, RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 4.dp)
+                        .border(if (isDropTarget) 2.dp else 1.dp, if (isDropTarget) p.hero else p.border, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     entries.forEachIndexed { i, entry ->
                         if (i > 0) HorizontalDivider(color = p.divider)
+                        var handleBounds by remember(entry.id) { mutableStateOf(Rect.Zero) }
+                        var rowBounds by remember(entry.id) { mutableStateOf(Rect.Zero) }
+                        val isDragged = entry.id == draggedEntryId
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onEntryClick(entry) }.padding(vertical = 8.dp),
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onEntryClick(entry) }
+                                .onGloballyPositioned {
+                                    rowBounds = it.boundsInWindow()
+                                    onEntryBoundsChanged(entry.id, rowBounds)
+                                }
+                                .alpha(if (isDragged) 0.35f else 1f)
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(foodIconFor(entry.name), fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.width(26.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(entry.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary)
+                                Text(entry.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${entry.grams.toInt()} g${basisSuffix(entry)}", fontSize = 12.sp, color = p.textSecondary)
                             }
+                            Spacer(Modifier.width(6.dp))
                             Text("${entry.kcal.roundToInt()} kcal", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = p.textSecondary)
+                            Icon(
+                                Icons.Default.DragHandle,
+                                contentDescription = "Arrastrar \"${entry.name}\" para ordenar o cambiar de comida",
+                                tint = p.textSecondary,
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .size(20.dp)
+                                    .onGloballyPositioned { handleBounds = it.boundsInWindow() }
+                                    .pointerInput(entry.id) {
+                                        detectDragGestures(
+                                            onDragStart = { offset ->
+                                                onDragStart(entry, handleBounds.top + offset.y, rowBounds.height.coerceAtLeast(40f))
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                onDragMove(dragAmount.y)
+                                            },
+                                            onDragEnd = { onDragEnd() },
+                                            onDragCancel = { onDragEnd() }
+                                        )
+                                    }
+                            )
                         }
                     }
                 }
             } else {
-                // Comida vacía: el botón grande punteado invita a añadir; el escáner, al lado.
+                // Comida vacía: el botón grande punteado invita a añadir; el escáner, al lado. Si hay
+                // un arrastre en curso sobre esta comida vacía, el mismo borde resaltado que arriba.
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(15.dp)).background(p.surface)
+                            .then(if (isDropTarget) Modifier.border(2.dp, p.hero, RoundedCornerShape(15.dp)) else Modifier)
                             .drawBehind {
-                                drawRoundRect(
+                                if (!isDropTarget) drawRoundRect(
                                     color = dashColor,
                                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(15.dp.toPx()),
                                     style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
@@ -1977,7 +2194,10 @@ private fun PortionPickerSheet(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(foodIconFor(product.product_name), fontSize = 26.sp, modifier = Modifier.padding(end = 10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(product.product_name ?: "Sin nombre", style = MaterialTheme.typography.titleLarge, color = Palette.current.textPrimary)
+                Text(
+                    product.product_name ?: "Sin nombre", style = MaterialTheme.typography.titleLarge,
+                    color = Palette.current.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     if (cookingYield == null) "Datos por ${grams.toInt()} g"
                     else "Datos por ${grams.toInt()} g - peso ${basisLabel.lowercase()}",
@@ -2233,6 +2453,7 @@ private fun basisSuffix(entry: MealEntry): String {
 @Composable
 private fun EditEntrySheet(
     mealLabel: String, entry: MealEntry,
+    nutritionService: NutritionService,
     onConfirm: (Double) -> Unit, onDelete: () -> Unit, onClose: () -> Unit
 ) {
     var gramsText by remember { mutableStateOf(entry.grams.toInt().toString()) }
@@ -2242,14 +2463,56 @@ private fun EditEntrySheet(
     val carbs    = entry.carbsPer100    / 100.0 * grams
     val fat      = entry.fatPer100      / 100.0 * grams
 
+    val scope = rememberCoroutineScope()
+    // Faltaba del todo: al añadir un alimento nuevo (PortionPickerSheet) sí se podía marcar como
+    // favorito, pero al reabrir uno ya registrado en el diario para ajustarle la cantidad, no había
+    // ninguna forma de hacerlo sin cancelar, ir a buscarlo de nuevo y añadirlo otra vez solo para
+    // tocar el corazón.
+    var isFavorite by remember { mutableStateOf(false) }
+    LaunchedEffect(entry.name) {
+        isFavorite = nutritionService.getFavorites().any { it.product_name == entry.name }
+    }
+
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
         SheetHandle()
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text(entry.name, style = MaterialTheme.typography.titleLarge, color = Palette.current.textPrimary)
+            // Antes esta columna no tenía `weight(1f)`: sin él, Compose le da al texto todo el ancho
+            // que su contenido pida, y un nombre largo ("burger meat pollo hamburguesa") se dibuja
+            // por encima de los botones de la derecha en vez de dejarles sitio. Con el peso, el texto
+            // se limita al hueco que de verdad tiene y usa dos líneas en vez de invadir los botones.
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    entry.name, style = MaterialTheme.typography.titleLarge, color = Palette.current.textPrimary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
                 Text("Editar porción en $mealLabel", style = MaterialTheme.typography.bodySmall, color = Palette.current.textSecondary)
             }
+            Spacer(Modifier.width(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            if (isFavorite) {
+                                nutritionService.removeFavorite(entry.name); isFavorite = false
+                            } else {
+                                nutritionService.addFavorite(
+                                    Product(
+                                        product_name = entry.name,
+                                        nutriments = Nutriments(
+                                            energy_kcal_100g = entry.kcalPer100,
+                                            proteins_100g = entry.proteinsPer100,
+                                            carbohydrates_100g = entry.carbsPer100,
+                                            fat_100g = entry.fatPer100
+                                        )
+                                    )
+                                )
+                                isFavorite = true
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.extraSmall)
+                        .background(if (isFavorite) Palette.current.danger.copy(alpha = 0.12f) else Palette.current.surfaceSunken)
+                ) { Text(if (isFavorite) "❤️" else "🤍", fontSize = 18.sp) }
                 IconButton(onClick = onDelete, modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.extraSmall).background(Palette.current.danger.copy(alpha = 0.12f))) {
                     Icon(Icons.Default.Delete, contentDescription = "Eliminar", tint = Palette.current.danger, modifier = Modifier.size(18.dp))
                 }
@@ -2308,10 +2571,17 @@ private fun SheetHandle() {
 @Composable
 private fun SheetHeader(title: String, subtitle: String, onClose: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Column {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = Palette.current.textPrimary)
+        // Sin `weight(1f)` el texto se dibuja a su ancho natural y, si es largo (el título puede
+        // llevar el nombre de una colección escrito por la persona), invade el botón de cerrar en
+        // vez de dejarle sitio. Mismo fallo que tenían EditEntrySheet y PortionPickerSheet.
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title, style = MaterialTheme.typography.titleLarge, color = Palette.current.textPrimary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.current.textSecondary)
         }
+        Spacer(Modifier.width(8.dp))
         IconButton(onClick = onClose, modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.extraSmall).background(Palette.current.surfaceSunken)) {
             Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = Palette.current.textPrimary, modifier = Modifier.size(18.dp))
         }

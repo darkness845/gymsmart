@@ -64,6 +64,17 @@ class NutritionService(private val turso: TursoService) {
             )
         }
 
+        // Orden a mano dentro de una comida del día (arrastrar para reordenar), y también mover una
+        // comida de un tipo a otro (de Desayuno a Cena). Un REAL, no un entero consecutivo: insertar
+        // entre dos posiciones existentes es la media de las dos — `(a + b) / 2.0` —, así que mover
+        // UNA fila nunca obliga a renumerar las demás. Huecos grandes (1000.0) entre filas nuevas
+        // para que quepan muchas inserciones intermedias antes de que la precisión de un REAL se
+        // note; para el volumen real de una app de uso personal no hay forma de agotarlo.
+        //
+        // NULL en lo registrado antes de esta columna: se ordena entonces por `created_at`, que es
+        // el orden que ya tenía, en vez de intercalarse con fechas nuevas de forma arbitraria.
+        runCatching { turso.execute("ALTER TABLE meals ADD COLUMN position REAL") }
+
         // Tabla de favoritos
         turso.execute("""
             CREATE TABLE IF NOT EXISTS food_favorites (
@@ -201,6 +212,18 @@ class NutritionService(private val turso: TursoService) {
             valores += it
         }
 
+        // Posición: la nueva comida va al final de su tipo (Desayuno, Comida...) ese día. +1000.0 deja
+        // hueco de sobra para que luego se pueda arrastrar cualquier otra entre dos filas existentes
+        // sin tener que renumerar nada (la posición de una inserción a mano es la media de sus vecinas).
+        val maxPosicion = turso.extractRows(
+            turso.execute(
+                "SELECT MAX(position) FROM meals WHERE user_id = ? AND date = ? AND meal_type = ?",
+                listOf(userId, req.date, req.mealType)
+            )
+        ).firstOrNull()?.firstOrNull()?.toDoubleOrNull()
+        columnas += "position"
+        valores += ((maxPosicion ?: 0.0) + 1000.0).toString()
+
         // INSERT OR IGNORE solo cuando hay clientId: es entonces cuando existe una restricción que
         // puede saltar y cuando ignorar es lo correcto. Sin él, un INSERT normal, para que un fallo
         // real no se tape.
@@ -225,7 +248,7 @@ class NutritionService(private val turso: TursoService) {
 
     suspend fun getUserMeals(userId: String, date: String): List<List<String?>> {
         val result = turso.execute(
-            "SELECT name, grams, kcal_per_100, proteins_per_100, carbs_per_100, fat_per_100, meal_type, id, basis, yield_id, yield_factor FROM meals WHERE user_id = ? AND date = ? ORDER BY created_at ASC",
+            "SELECT name, grams, kcal_per_100, proteins_per_100, carbs_per_100, fat_per_100, meal_type, id, basis, yield_id, yield_factor, position FROM meals WHERE user_id = ? AND date = ? ORDER BY COALESCE(position, created_at) ASC",
             listOf(userId, date)
         )
         return turso.extractRows(result)
@@ -286,14 +309,24 @@ class NutritionService(private val turso: TursoService) {
         // (comprobado). Como aquí no hay nada que parametrizar cuando no hay factor, se escribe NULL
         // literal en el SQL y la columna queda limpia.
         val asignacionFactor = if (factor != null) "yield_factor = ?" else "yield_factor = NULL"
+        // `meal_type` faltaba aquí: el cliente ya lo mandaba siempre, pero esta UPDATE lo ignoraba en
+        // silencio, así que arrastrar una comida a otro tipo (Desayuno → Cena) nunca podía funcionar
+        // aunque el resto del camino (endpoint, request) ya estuviera listo.
+        //
+        // `position` solo se escribe cuando el arrastre la manda: una edición normal (cambiar gramos,
+        // por ejemplo) no debe reordenar nada, así que null aquí significa "no tocar".
+        val posicion = req.position?.takeIf { it.isFinite() }
+        val asignacionPosicion = if (posicion != null) ", position = ?" else ""
         turso.execute(
             "UPDATE meals SET grams = ?, kcal_per_100 = ?, proteins_per_100 = ?, carbs_per_100 = ?, " +
-                "fat_per_100 = ?, basis = ?, yield_id = ?, $asignacionFactor WHERE id = ? AND user_id = ?",
+                "fat_per_100 = ?, basis = ?, yield_id = ?, meal_type = ?, $asignacionFactor" +
+                "$asignacionPosicion WHERE id = ? AND user_id = ?",
             listOfNotNull(
                 req.grams.toString(), req.kcalPer100.toString(),
                 req.proteinsPer100.toString(), req.carbsPer100.toString(),
-                req.fatPer100.toString(), req.basis ?: "", req.yieldId ?: "",
+                req.fatPer100.toString(), req.basis ?: "", req.yieldId ?: "", req.mealType,
                 factor?.toString(),
+                posicion?.toString(),
                 id, userId
             )
         )

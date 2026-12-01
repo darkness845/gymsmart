@@ -52,7 +52,8 @@ fun Route.nutritionRoutes(nutritionService: NutritionService) {
                 // y son NULL en las comidas registradas antes de que existieran.
                 basis = row.getOrNull(8)?.takeIf { it.isNotBlank() },
                 yieldId = row.getOrNull(9)?.takeIf { it.isNotBlank() },
-                yieldFactor = row.getOrNull(10)?.toDoubleOrNull()
+                yieldFactor = row.getOrNull(10)?.toDoubleOrNull(),
+                position = row.getOrNull(11)?.toDoubleOrNull()
             )
             MealEntryWithTarget(entry, row[6] ?: "DESAYUNO")
         }

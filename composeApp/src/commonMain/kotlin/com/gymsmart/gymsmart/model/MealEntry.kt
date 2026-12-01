@@ -58,7 +58,13 @@ data class MealEntry(
     val sourceKcalPer100: Double? = null,
     val sourceProteinsPer100: Double? = null,
     val sourceCarbsPer100: Double? = null,
-    val sourceFatPer100: Double? = null
+    val sourceFatPer100: Double? = null,
+    /**
+     * Orden a mano dentro del día: arrastrar para reordenar dentro de una comida, o para moverla a
+     * otro tipo de comida. Null en lo registrado antes de que existiera, que se sigue viendo por
+     * `created_at` como siempre.
+     */
+    val position: Double? = null
 ) {
     val kcal:     Double get() = kcalPer100     / 100.0 * grams
     val proteins: Double get() = proteinsPer100 / 100.0 * grams
@@ -92,7 +98,9 @@ data class MealEntryRequest(
     val sourceCarbsPer100: Double? = null,
     val sourceFatPer100: Double? = null,
     /** Ver [nuevoClientId]. Hace idempotente el guardado para que un reintento no duplique la fila. */
-    val clientId: String? = null
+    val clientId: String? = null,
+    /** Ver [MealEntry.position]. Null significa "no tocar el orden" en una edición que no es un arrastre. */
+    val position: Double? = null
 )
 
 /**

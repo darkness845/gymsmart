@@ -381,6 +381,32 @@ el uso real lo justifica. Verificado con `:server:compileKotlin`. | `BodyAnalysi
   de `findCookingYield`? ¿pedir la base al crearlos?), no solo un número que corregir. | `CookingYield.kt`,
   `NutritionScreen.kt`
 
+  **Reabierto (2026-12-01), investigación sin implementar.** El usuario reportó un caso real que la
+  exclusión total deja sin servicio: creó "Burger meat vacuno cerdo" (carne picada cruda de
+  Mercadona) como alimento propio, y el selector no le deja marcarlo como "Cocinado" aunque él sabe
+  con certeza que viene crudo. Investigado antes de proponer nada:
+  - Confirmado que la exclusión de `esAlimentoPropio` (`NutritionScreen.kt:2121-2140`) sigue tal cual
+    se dejó: bloquea tanto el reconocimiento automático por nombre (`findCookingYield`) como —ya desde
+    antes de este arreglo— cualquier selección a mano, porque **no existe ninguna UI que use
+    `COOKING_YIELD_FAMILIES`** (verificado: solo aparece en su propio test,
+    `CookingYieldTest.kt:170-173`, en ningún sitio de `composeApp`). Es decir, hoy nadie —ni con un
+    producto de OFF ni con uno propio— puede elegir a mano el alimento de referencia; el KDoc de
+    `CookingYield.kt:31` lo da por hecho pero esa pantalla nunca se construyó.
+  - Y, dato que cambia el diagnóstico: aunque la exclusión no existiera, "Burger meat vacuno cerdo"
+    **tampoco encontraría family alguna por nombre** — las keywords de `ternera_picada`
+    (`CookingYield.kt:366`) son `"carne picada", "ternera picada", "vacuno picada", "picada vacuno",
+    "picada mixta"`, y ninguna aparece en ese nombre ("burger meat" no es una de ellas). El bloqueo
+    real que vive el usuario no es (solo) la exclusión de CRU-3: es que **no hay ninguna vía, para
+    nadie, de decirle a la app "esto es carne picada" cuando el nombre no lo delata por sí solo**.
+  - Recomendación (no implementada): no reabrir el reconocimiento automático por nombre para alimentos
+    propios —es exactamente el modo de fallo que motivó CRU-3, y un plato compuesto tecleado libremente
+    tiene muchas más formas de coincidir por casualidad con una keyword que un producto de OFF con
+    nombre de catálogo—, pero sí construir el selector manual que `COOKING_YIELD_FAMILIES` ya tiene
+    listo y ofrecerlo **también** para alimentos propios. La diferencia entre adivinar por nombre y que
+    la persona lo afirme ella misma es real: en el segundo caso la responsabilidad del dato es suya,
+    no una inferencia de la app, que es justo lo que pedía el usuario ("permitirlo siempre aunque se
+    sepa que viene cocido o no, o hacer algo"). Pendiente de que el usuario decida si se construye.
+
 ---
 
 ## 🟡 Bajos
