@@ -6,7 +6,20 @@
 > [08-backlog-mejoras.md](08-backlog-mejoras.md) (cada hallazgo con su estado).
 > Este documento se actualiza cada vez que se termina algo, no solo al final de la sesión.
 
-**Última actualización**: 2026-11-30 (**tres arreglos pedidos por el usuario: RIR en "Última vez",
+**Última actualización**: 2026-12-01 (**editar un producto escaneado o buscado, y crear un alimento
+propio siempre alcanzable**. Dos piezas: (1) el botón "Crear '...' como alimento" ya no depende de
+que la búsqueda dé cero resultados — ahora es el pie de la lista, siempre ahí, para cuando ninguno
+de los que salen es el que se busca. (2) Un botón "Editar" en el selector de ración, para un producto
+de marca (de OFF, escaneado o encontrado buscando) o uno ya propio: corrige los macros y, si tenía
+código de barras, la corrección queda ligada a ese EAN — la próxima vez que se escanee o se
+encuentre buscando, gana la corrección sobre lo que diga OFF, aunque OFF sí responda (antes esa
+comprobación solo se hacía cuando OFF NO encontraba nada). Para lo que no tiene código de barras
+(generado por búsqueda, o un genérico/cadena — estos dos quedan fuera a propósito, son datos
+compilados y no "tuyos"), se enlaza por nombre exacto. Sin tests nuevos de servidor: la lógica de
+guardado cuelga de Turso, igual que el resto de `NutritionService`, sin arnés de base de datos falsa
+en este proyecto; verificado por lectura de código y `BUILD SUCCESSFUL` en los cuatro targets con
+`--rerun-tasks`. **Sin verificar en dispositivo. Sin commitear.** Ver la sección inmediatamente
+siguiente). Antes: 2026-11-30 (**tres arreglos pedidos por el usuario: RIR en "Última vez",
 objetivo de kcal congelado por día, y aviso diario de las 22:30 para refrescar la pulsera**. Ver la
 sección inmediatamente siguiente). Antes: 2026-11-30 (**productos de otro país colándose en la búsqueda de marca**,
 reportado por el usuario con captura real: buscar "McDonald's" devolvía productos rusos y
@@ -47,6 +60,52 @@ sección inmediatamente siguiente). Antes: 2026-11-29 (**tercera capa de datos: 
 cadenas de comida rápida**, extraídos de fichas oficiales españolas, con exclusión de la conversión
 crudo/cocinado. Verde en los cuatro targets, ya commiteado). Antes:
 2026-11-28 (**fases 1 a 5 de la auditoría de alimentos implementadas**: 177 tests, verde en los cinco targets, sin commitear al remoto todavía. **El servidor hay que redesplegarlo en Render.** Ver la sección inmediatamente siguiente). Antes: 2026-11-27 (**segunda auditoría del día: comité de 5 paneles sobre el registro de alimentos y macros**). Antes: 2026-11-27 (auditoría del comité multidisciplinar sobre el cálculo de kcal — solo diagnóstico, nada implementado). Antes: 2026-11-27 (N3/W5 y limpieza del tema viejo + AUD-16, sin commitear).
+
+## 🟡 2026-12-01 — Editar un producto (de marca o propio) y crear siempre alcanzable
+
+El usuario preguntó dos cosas sueltas y pidió las dos: que el botón de crear alimento no dependiera
+de que la búsqueda diera cero, y poder editar un producto si le parece mal sus datos —tanto uno con
+código de barras como uno sin él—, sin que eso modifique Open Food Facts.
+
+**Crear, siempre alcanzable.** Antes, el botón "Crear '...' como alimento" solo salía con la lista de
+resultados completamente vacía. Pero ninguno de los resultados tiene por qué ser el que se busca de
+verdad —"yogur" puede dar 50 aciertos y que el propio no esté entre ellos—, y forzar una búsqueda
+rara para llegar a cero no es una salida razonable. Ahora es el pie de la lista (`ProductList`'s
+`footer`), siempre presente tras una búsqueda con texto, debajo del botón de "ver más" cuando lo hay.
+
+**Editar un producto.** Verificado antes de construir nada que el camino que hacía falta no existía:
+en el escaneo con éxito (OFF SÍ responde), la app nunca comprobaba si había una corrección propia
+para ese código — solo lo hacía en la rama de "no encontrado". Así que un producto que OFF encuentra,
+aunque sus datos estén mal, siempre ganaba a lo que la persona hubiera corregido antes.
+
+Se cerró el ciclo completo:
+- El código de barras (EAN) ahora viaja hasta el cliente, tanto si se llega a él escaneando como
+  buscando por texto — antes se perdía en los dos caminos, server y cliente. Un producto de marca
+  siempre tiene el mismo EAN exista como exista, así que un solo identificador sirve para los dos.
+- El escaneo con éxito comprueba la corrección propia **antes** de preguntarle a OFF, no solo
+  cuando OFF falla.
+- Un botón "Editar" en el selector de ración, visible para un producto de marca (si tiene `code`) o
+  uno ya propio — **no** para un genérico ni una cadena de restaurante, que son datos compilados con
+  la app y no algo que la persona pueda "corregir" sin más; es una frontera deliberada, no un olvido.
+  Abre el mismo formulario de crear, precargado con el nombre y los macros actuales.
+- `saveCustomFood` gana un segundo camino de "ya existía, actualízalo": antes solo reconocía una fila
+  existente por código de barras; ahora, sin código, la reconoce por `(usuario, nombre)` exacto. Los
+  dos caminos no se cruzan a propósito — si llega un barcode nuevo no se fusiona con una fila sin
+  barcode que casualmente se llame igual, para no juntar sin querer dos alimentos distintos.
+
+**Lo que queda fuera, a propósito, no por descuido:** una corrección por código de barras no oculta
+la ficha original de OFF si se la vuelve a encontrar por **nombre** (buscando texto, no escaneando):
+las dos aparecerían mezcladas en los resultados, distinguibles por la marca ("Tuyo" frente a la real)
+pero sin que una tape a la otra. Arreglar eso pide cruzar las dos fuentes en el ranking del cliente,
+y no era lo que se pidió — el camino que sí se pidió (escanear y que gane la corrección) queda
+cerrado del todo.
+
+Sin tests de servidor nuevos para el upsert por nombre: toda `NutritionService` depende de Turso de
+verdad y este proyecto no tiene un arnés de base de datos falsa, así que ningún método suyo tiene
+tests hoy (ni los de antes de esta sesión). Verificado por lectura de código y `BUILD SUCCESSFUL` en
+los cuatro targets con `--rerun-tasks`.
+
+**Sin verificar en dispositivo. Sin commitear.**
 
 ## 🟡 2026-11-30 — Tres arreglos pedidos por el usuario (sin commitear, sin probar en dispositivo)
 
