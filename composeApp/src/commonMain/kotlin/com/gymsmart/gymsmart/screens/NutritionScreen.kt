@@ -110,11 +110,21 @@ private sealed class SheetMode {
      * @param prefillName si se llegó aquí desde una búsqueda sin resultados, lo que ya se había
      *   escrito, para no obligar a teclearlo dos veces.
      */
+    /**
+     * @param prefillMacros si no es nulo, se abre en modo "editar": los cuatro campos salen ya
+     *   rellenos con estos valores (los que tenía el producto que se estaba viendo) en vez de en
+     *   blanco. Así corregir un dato es cambiar el número que está mal, no teclearlo todo de cero.
+     */
     data class CreateCustomFood(
         val meal: MealType,
         val barcode: String? = null,
-        val prefillName: String = ""
+        val prefillName: String = "",
+        val prefillMacros: PrefillMacros? = null
     ) : SheetMode()
+    data class PrefillMacros(
+        val kcalPer100: Double, val proteinsPer100: Double,
+        val carbsPer100: Double, val fatPer100: Double
+    )
     data class EditEntry(val meal: MealType, val entry: MealEntry) : SheetMode()
 
     // Colecciones (Tarea B): un grupo de alimentos con su cantidad ya fijada, para añadirlos todos de
@@ -308,6 +318,16 @@ private fun NutritionScreenContent(
                         scope.launch {
                             sheetMode = null
                             try {
+                                // Si ya se corrigió este código antes (porque OFF lo daba mal), la
+                                // corrección propia gana SIEMPRE, incluso cuando OFF sí responde:
+                                // antes esto solo se miraba en la rama de "no encontrado", así que un
+                                // producto que OFF encuentra —aunque sea con datos incorrectos— nunca
+                                // dejaba paso a lo que la persona ya había arreglado.
+                                val propio = nutritionService.findCustomFoodByBarcode(code)
+                                if (propio != null) {
+                                    sheetMode = SheetMode.PortionPicker(mode.meal, propio)
+                                    return@launch
+                                }
                                 val response = httpClient.get("${AppConfig.BASE_URL}/food/barcode/$code")
                                 if (!response.status.isSuccess()) {
                                     // El servidor distingue los casos y aquí se dicen por su nombre. El 422
@@ -316,14 +336,9 @@ private fun NutritionScreenContent(
                                     // (el caso típico es una botella de vino, que en OFF no tiene ni kcal
                                     // ni macros ni alcohol).
                                     if (response.status.value == 404) {
-                                        // Antes de ofrecer "crear alimento", se mira si la persona ya
-                                        // lo creó la vez anterior: escanear el mismo producto dos veces
-                                        // tiene que reconocerlo solo, no volver a pedir que se teclee.
-                                        val propio = nutritionService.findCustomFoodByBarcode(code)
-                                        if (propio != null) {
-                                            sheetMode = SheetMode.PortionPicker(mode.meal, propio)
-                                            return@launch
-                                        }
+                                        // Ya se comprobó más arriba, antes de preguntarle a OFF, si
+                                        // había una corrección propia para este código — por eso aquí
+                                        // no se repite: si se llega hasta este punto es que no la hay.
                                         val resultado = snackbarHostState.showSnackbar(
                                             "Producto no encontrado",
                                             actionLabel = "Crear alimento",
@@ -414,6 +429,7 @@ private fun NutritionScreenContent(
                 )
                 is SheetMode.CreateCustomFood -> CreateCustomFoodSheet(
                     prefillName = mode.prefillName,
+                    prefillMacros = mode.prefillMacros,
                     barcode = mode.barcode,
                     nutritionService = nutritionService,
                     onCreated = { product -> sheetMode = SheetMode.PortionPicker(mode.meal, product) },
@@ -426,6 +442,20 @@ private fun NutritionScreenContent(
                     nutritionService = nutritionService,
                     initialBasis = mode.existingEntry?.basis,
                     initialYieldId = mode.existingEntry?.yieldId,
+                    onEdit = {
+                        val n = mode.product.nutriments
+                        sheetMode = SheetMode.CreateCustomFood(
+                            meal = mode.meal,
+                            barcode = mode.product.code,
+                            prefillName = mode.product.product_name ?: "",
+                            prefillMacros = SheetMode.PrefillMacros(
+                                kcalPer100 = n.estimatedKcalPer100(),
+                                proteinsPer100 = n?.proteins_100g ?: 0.0,
+                                carbsPer100 = n?.carbohydrates_100g ?: 0.0,
+                                fatPer100 = n?.fat_100g ?: 0.0
+                            )
+                        )
+                    },
                     onConfirm = { built, clientId ->
                         val list = meals[mode.meal] ?: return@PortionPickerSheet
                         val entry = built.copy(id = mode.existingEntry?.id ?: "")
@@ -1284,8 +1314,14 @@ private fun FoodSearchSheet(
                         // El pie va DENTRO del LazyColumn y no debajo: colgado fuera quedaría fijo
                         // en pantalla mientras la lista se desplaza por detrás, y lo que se quiere
                         // es que aparezca al llegar al final de los resultados.
-                        footer = if (hayMasMarcas) {
-                            {
+                        //
+                        // Antes "crear alimento" solo se ofrecía con la lista vacía del todo. Pero
+                        // ninguno de los resultados tiene por qué ser el que se busca de verdad —
+                        // "yogur" puede dar 50 aciertos y que el propio no esté entre ellos—, y
+                        // forzar una búsqueda rara para llegar a cero resultados y así desbloquear
+                        // el botón no es una salida razonable. Se deja siempre alcanzable al final.
+                        footer = {
+                            if (hayMasMarcas) {
                                 OutlinedButton(
                                     onClick = { scope.launch { buscar(pagina + 1) } },
                                     enabled = !cargandoMas,
@@ -1304,8 +1340,20 @@ private fun FoodSearchSheet(
                                         Text("Ver más productos de marca")
                                     }
                                 }
+                                Spacer(Modifier.height(8.dp))
                             }
-                        } else null
+                            onCreateCustomFood?.let { crear ->
+                                TextButton(
+                                    onClick = { crear(query) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.small
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("¿No está el tuyo? Crear \"$query\" como alimento")
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -1627,16 +1675,18 @@ private fun CreateCustomFoodSheet(
     barcode: String?,
     nutritionService: NutritionService,
     onCreated: (Product) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    prefillMacros: SheetMode.PrefillMacros? = null
 ) {
     val scope = rememberCoroutineScope()
     var name     by remember { mutableStateOf(prefillName) }
-    var kcal     by remember { mutableStateOf("") }
-    var proteins by remember { mutableStateOf("") }
-    var carbs    by remember { mutableStateOf("") }
-    var fat      by remember { mutableStateOf("") }
+    var kcal     by remember { mutableStateOf(prefillMacros?.kcalPer100?.let(::formatPrefill) ?: "") }
+    var proteins by remember { mutableStateOf(prefillMacros?.proteinsPer100?.let(::formatPrefill) ?: "") }
+    var carbs    by remember { mutableStateOf(prefillMacros?.carbsPer100?.let(::formatPrefill) ?: "") }
+    var fat      by remember { mutableStateOf(prefillMacros?.fatPer100?.let(::formatPrefill) ?: "") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var saving   by remember { mutableStateOf(false) }
+    val editando = prefillMacros != null
 
     // Los mismos topes de cordura que el servidor va a comprobar de todas formas (NutritionRoutes.kt,
     // validateCustomFood): se repiten aquí para decir el error al momento, sin esperar la respuesta,
@@ -1662,11 +1712,18 @@ private fun CreateCustomFoodSheet(
     ) {
         SheetHandle()
         SheetHeader(
-            title = "Crear alimento",
-            subtitle = if (barcode != null)
-                "No lo hemos encontrado. Copia los datos de su etiqueta y lo recordaremos para " +
-                    "la próxima vez que lo escanees."
-            else "Copia los datos de la etiqueta: proteínas, hidratos y grasas por 100 g",
+            title = if (editando) "Editar alimento" else "Crear alimento",
+            subtitle = when {
+                editando && barcode != null ->
+                    "Cambia lo que creas que está mal. La próxima vez que escanees este código, " +
+                        "se usará tu versión en vez de la de Open Food Facts."
+                editando ->
+                    "Cambia lo que creas que está mal. Se actualizará donde sea que aparezca este alimento."
+                barcode != null ->
+                    "No lo hemos encontrado. Copia los datos de su etiqueta y lo recordaremos para " +
+                        "la próxima vez que lo escanees."
+                else -> "Copia los datos de la etiqueta: proteínas, hidratos y grasas por 100 g"
+            },
             onClose = onClose
         )
         Spacer(Modifier.height(16.dp))
@@ -1734,7 +1791,11 @@ private fun CreateCustomFoodSheet(
                                     proteins_100g = proteinsV,
                                     carbohydrates_100g = carbsV,
                                     fat_100g = fatV
-                                )
+                                ),
+                                // Si venía de corregir un producto con EAN, se conserva: así una
+                                // segunda corrección en la misma sesión (reabrir "Editar" otra vez)
+                                // sigue sabiendo a qué código está ligada.
+                                code = barcode
                             )
                         )
                     }
@@ -1750,9 +1811,25 @@ private fun CreateCustomFoodSheet(
             ),
             contentPadding = PaddingValues(vertical = 14.dp)
         ) {
-            Text(if (saving) "Guardando…" else "Guardar y registrar")
+            Text(
+                if (saving) "Guardando…"
+                else if (editando) "Guardar cambios"
+                else "Guardar y registrar"
+            )
         }
     }
+}
+
+/**
+ * Un valor para precargar un campo del formulario de alimento propio: redondeado a 1 decimal y sin
+ * el ".0" de sobra cuando no hace falta, para que al editar se vea "120" y no "120.0". No usa
+ * `String.format` porque no existe en `commonMain` (Kotlin Multiplatform, sin la clase de formato de
+ * la JVM disponible para todos los targets).
+ */
+private fun formatPrefill(valor: Double): String {
+    val redondeado = kotlin.math.round(valor * 10) / 10.0
+    return if (redondeado == redondeado.toLong().toDouble()) redondeado.toLong().toString()
+    else redondeado.toString()
 }
 
 @Composable
@@ -1790,7 +1867,11 @@ private fun PortionPickerSheet(
     nutritionService: NutritionService,
     initialBasis: String? = null,
     initialYieldId: String? = null,
-    onConfirm: (MealEntry, String) -> Unit, onBack: () -> Unit, onClose: () -> Unit
+    onConfirm: (MealEntry, String) -> Unit, onBack: () -> Unit, onClose: () -> Unit,
+    // null = no ofrecer "editar" (así se usa al añadir un alimento a una colección: ese flujo tiene
+    // su propio vaivén de pantallas y mezclar ahí la edición del alimento en sí complicaría una
+    // función secundaria sin necesidad).
+    onEdit: (() -> Unit)? = null
 ) {
     var gramsText by remember { mutableStateOf(initialGrams.toInt().toString()) }
     val grams = gramsText.toDoubleOrNull() ?: 0.0
@@ -1905,6 +1986,25 @@ private fun PortionPickerSheet(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Editar: no tiene sentido para un genérico ni una cadena de restaurante, porque no
+                // son datos de la persona que pueda corregir sin más — solo se ofrece para lo que de
+                // verdad se puede "arreglar": un producto de marca (de Open Food Facts) o un alimento
+                // ya propio. Para una corrección de marca, basta con que el producto traiga su
+                // código (`product.code`): sin él no hay con qué enlazar la corrección a ese EAN
+                // concreto, así que tampoco se ofrece (es el caso, hoy, del resultado "clásico" de
+                // respaldo de search.pl, que todavía no lo pide).
+                if (onEdit != null && (esAlimentoPropio || product.code != null)) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.extraSmall)
+                            .background(Palette.current.surfaceSunken)
+                    ) {
+                        Icon(
+                            Icons.Default.Edit, contentDescription = "Editar este alimento",
+                            tint = Palette.current.textPrimary, modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = {
                         scope.launch {

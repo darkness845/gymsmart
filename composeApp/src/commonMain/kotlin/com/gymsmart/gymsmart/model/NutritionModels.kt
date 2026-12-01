@@ -31,7 +31,16 @@ data class Product(
     val nutriments: Nutriments? = null,
     @SerialName("nutrition_data_per") val nutritionDataPer: String? = null,
     @SerialName("serving_size")       val servingSize: String? = null,
-    @SerialName("serving_quantity")   val servingQuantity: Double? = null
+    @SerialName("serving_quantity")   val servingQuantity: Double? = null,
+    /**
+     * El EAN de Open Food Facts, cuando el producto viene de ahí (escaneado o encontrado buscando:
+     * los dos llegan con el mismo código). `null` en genéricos, cadenas de restaurante y alimentos
+     * propios que no se crearon a partir de un escaneo.
+     *
+     * Es lo que permite "editar" un producto: guardarlo como alimento propio ligado a este código
+     * hace que la próxima vez que se escanee o se busque, la corrección gane a lo que diga OFF.
+     */
+    val code: String? = null
 ) {
     /** true si el producto declara sus valores por 100 **ml** y no por 100 g. */
     val isLiquid: Boolean get() = nutritionDataPer?.trim()?.lowercase() == "100ml"

@@ -344,15 +344,39 @@ class NutritionService(private val turso: TursoService) {
      * código de barras en vez de corregir la primera, y el índice único lo rechazaría con un error
      * que no dice nada útil.
      */
+    /**
+     * Crea un alimento propio, o lo corrige si ya existía uno igual, para que "editar" sea
+     * literalmente volver a guardar con los datos cambiados.
+     *
+     * La clave para reconocer "ya existía" depende de si hay código de barras:
+     * - **Con barcode**: se busca por `(user_id, barcode)`, como hasta ahora. Es el caso de un
+     *   producto de Open Food Facts (escaneado o encontrado buscando: los dos llegan con el mismo
+     *   EAN) cuyos datos no se fían y se corrigen.
+     * - **Sin barcode**: se busca por `(user_id, name)` exacto. Es el caso de un genérico, una
+     *   cadena de restaurante, o un alimento propio que ya se creó sin escanear nada — no hay EAN
+     *   con el que enlazar, así que el nombre hace ese papel.
+     *
+     * Los dos caminos no se cruzan a propósito: si llega un barcode pero no hay fila con ese
+     * barcode, se crea una fila nueva aunque ya exista una sin barcode con el mismo nombre, en vez
+     * de adivinar que es "la misma" y fusionarlas. Fusionar por nombre sin que el barcode lo
+     * confirme podría juntar dos alimentos distintos que solo coinciden en cómo se llaman.
+     */
     suspend fun saveCustomFood(
         userId: String, name: String, kcalPer100: Double, proteinsPer100: Double,
         carbsPer100: Double, fatPer100: Double, barcode: String?
     ): String {
-        val existente = barcode?.let {
+        val existente = if (barcode != null) {
             turso.extractRows(
                 turso.execute(
                     "SELECT id FROM custom_foods WHERE user_id = ? AND barcode = ?",
-                    listOf(userId, it)
+                    listOf(userId, barcode)
+                )
+            ).firstOrNull()?.firstOrNull()
+        } else {
+            turso.extractRows(
+                turso.execute(
+                    "SELECT id FROM custom_foods WHERE user_id = ? AND barcode IS NULL AND name = ?",
+                    listOf(userId, name)
                 )
             ).firstOrNull()?.firstOrNull()
         }

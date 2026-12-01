@@ -95,7 +95,19 @@ data class Product(
     val brands: String? = null,
     @SerialName("nutrition_data_per") val nutritionDataPer: String? = null,
     @SerialName("serving_size")       val servingSize: String? = null,
-    @SerialName("serving_quantity")   val servingQuantity: Double? = null
+    @SerialName("serving_quantity")   val servingQuantity: Double? = null,
+    /**
+     * El EAN de Open Food Facts, cuando el producto viene de ahí. Es lo que permite que una
+     * corrección propia ("alimentos propios") quede ligada al producto exacto en vez de solo al
+     * nombre: con el código, da igual si se llegó a él escaneando o buscando por texto, los dos
+     * caminos convergen en el mismo identificador.
+     *
+     * En el escaneo se rellena con el propio código pedido, no con lo que devuelva OFF: así no
+     * depende de que el campo venga bien puesto en su ficha. En la búsqueda viene del índice
+     * (`SearchHit.code`). `null` en los genéricos, las cadenas de restaurante y los alimentos
+     * propios que no se crearon a partir de un escaneo — ninguno de esos tiene EAN.
+     */
+    val code: String? = null
 )
 
 /**
@@ -586,7 +598,7 @@ class FoodService {
             parameter("action", "process")
             parameter("json", 1)
             parameter("page_size", 50)
-            parameter("fields", "product_name,brands,nutriments,image_url,nutrition_data_per,serving_size,serving_quantity")
+            parameter("fields", "code,product_name,brands,nutriments,image_url,nutrition_data_per,serving_size,serving_quantity")
         }
         if (response.status.value != 200) {
             logger.warn("search.pl respondió {} para '{}'", response.status.value, query)
@@ -668,7 +680,8 @@ class FoodService {
         brands = marcasLegibles(),
         nutritionDataPer = nutrition_data_per,
         servingSize = serving_size,
-        servingQuantity = serving_quantity
+        servingQuantity = serving_quantity,
+        code = code
     )
 
     /**
@@ -736,6 +749,10 @@ class FoodService {
                 when {
                     body.status != 1 || crudo == null -> BarcodeLookup.NotFound
                     else -> sanearProducto(crudo)
+                        // El código es el que se pidió, no el que traiga la ficha: así no depende
+                        // de que OFF lo rellene bien, y es el mismo valor con el que se cacheó y se
+                        // va a comprobar si hay una corrección propia para este EAN exacto.
+                        ?.copy(code = code)
                         ?.let { BarcodeLookup.Found(it) }
                         ?: BarcodeLookup.Unusable
                 }
